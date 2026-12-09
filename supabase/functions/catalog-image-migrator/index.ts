@@ -10,7 +10,7 @@ if (!SUPABASE_SERVICE_ROLE_KEY) {
 
 const supabase = createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY);
 const MAX_IMAGE_BYTES = 10 * 1024 * 1024;
-const REPO = "sotonnasa-glitch/Azim-abzar";
+const REPO = (Deno.env.get("AZIM_GITHUB_REPO") ?? "").trim();
 const GITHUB_API_HEADERS = (token: string) => ({
   Authorization: `Bearer ${token}`,
   Accept: "application/vnd.github+json",
@@ -24,7 +24,7 @@ const TOKEN_TTL_MS = 5 * 60 * 1000;
 async function githubTokenCanWriteRepo(token: string): Promise<boolean> {
   const cachedUntil = tokenCache.get(token);
   if (cachedUntil && cachedUntil > Date.now()) return true;
-  if (!token || token.length < 20) return false;
+  if (!REPO || !token || token.length < 20) return false;
 
   const headers = GITHUB_API_HEADERS(token);
 

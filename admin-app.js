@@ -12,6 +12,14 @@
   window.__AZIM_ADMIN_V34 = true;
 
   const $ = (id) => document.getElementById(id);
+  const SAFE_IMAGE_MIMES = new Set(['image/jpeg','image/png','image/webp','image/avif','image/gif']);
+  const BLOCKED_IMAGE_EXTS = new Set(['svg','svgz','html','htm','xhtml','xml']);
+  function isSafeImageFile(file) {
+    if (!file) return true;
+    const mime = String(file.type || '').toLowerCase();
+    const ext = (String(file.name || '').split('.').pop() || '').toLowerCase();
+    return SAFE_IMAGE_MIMES.has(mime) && !BLOCKED_IMAGE_EXTS.has(ext);
+  }
   const state = {
     db: null,
     user: null,
@@ -1993,7 +2001,7 @@
       let uploadedPath = null;
       if (s.clearImage?.checked) img = null;
       const file = s.file?.files?.[0];
-      if (file && !String(file.type || '').startsWith('image/')) throw new Error('فایل محصول باید تصویر باشد.');
+      if (file && !isSafeImageFile(file)) throw new Error('فقط تصویر استاندارد (JPG، PNG، WebP، AVIF یا GIF) مجاز است.');
       if (file && file.size > 10 * 1024 * 1024) throw new Error('حجم تصویر محصول نباید بیشتر از ۱۰ مگابایت باشد.');
       if (file) {
         const ext = (file.name.split('.').pop() || 'jpg').toLowerCase().replace(/[^a-z0-9]/g, '') || 'jpg';
@@ -2284,7 +2292,7 @@
       let image = id ? (state.categories.find((x) => x.id === id)?.image || null) : null;
       let uploadedPath = null;
       const file = s.image_file?.files?.[0];
-      if (file && !String(file.type || '').startsWith('image/')) throw new Error('فایل تصویر دسته معتبر نیست.');
+      if (file && !isSafeImageFile(file)) throw new Error('فقط تصویر استاندارد (JPG، PNG، WebP، AVIF یا GIF) مجاز است.');
       if (file && file.size > 10 * 1024 * 1024) throw new Error('حجم تصویر دسته نباید بیشتر از ۱۰ مگابایت باشد.');
       if (file) {
         const path = 'categories/' + crypto.randomUUID() + '-' + file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -2380,7 +2388,7 @@
       let logo = id ? (state.brands.find((x) => x.id === id)?.logo || null) : null;
       let uploadedPath = null;
       const file = s.logo_file?.files?.[0];
-      if (file && !String(file.type || '').startsWith('image/')) throw new Error('فایل لوگوی برند معتبر نیست.');
+      if (file && !isSafeImageFile(file)) throw new Error('فقط تصویر استاندارد (JPG، PNG، WebP، AVIF یا GIF) مجاز است.');
       if (file && file.size > 10 * 1024 * 1024) throw new Error('حجم لوگوی برند نباید بیشتر از ۱۰ مگابایت باشد.');
       if (file) {
         const path = 'brands/' + crypto.randomUUID() + '-' + file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
@@ -4565,7 +4573,7 @@
     const button = $('uploadMediaBtn');
     const file = input?.files?.[0];
     if (!file) return toast('یک فایل انتخاب کن');
-    if (!String(file.type || '').startsWith('image/')) return toast('__AZICON_ERROR__ فقط فایل تصویری مجاز است.');
+    if (!isSafeImageFile(file)) return toast('__AZICON_ERROR__ فقط تصویر استاندارد (JPG، PNG، WebP، AVIF یا GIF) مجاز است.');
     if (file.size > 10 * 1024 * 1024) return toast('__AZICON_ERROR__ حجم تصویر نباید بیشتر از ۱۰ مگابایت باشد.');
     const folder = $('mediaFolder').value;
     const path = folder + '/' + crypto.randomUUID() + '-' + file.name.replace(/[^a-zA-Z0-9._-]/g, '_');

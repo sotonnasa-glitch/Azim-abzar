@@ -2071,7 +2071,7 @@ async function handleMessage(msg: any) {
       .from("products")
       .update({ price, updated_at: new Date().toISOString() })
       .eq("code", code)
-      .select("name,code,price")
+      .select("name,code,price,is_active")
       .maybeSingle();
     if (error) throw error;
 

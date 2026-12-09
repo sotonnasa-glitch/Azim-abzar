@@ -44,16 +44,19 @@ export default {
       "/catalog_site_mapping_908/prices.json",
       "/catalog_site_mapping_908/category-map.json"
     ]);
-    if (liveHotfixFiles.has(requestPath)) {
+    const hotfixBase = String(env?.HOTFIX_GITHUB_RAW_BASE || "").replace(/\/+$/, "");
+    if (hotfixBase && liveHotfixFiles.has(requestPath)) {
       try {
-        const rawUrl = "https://raw.githubusercontent.com/sotonnasa-glitch/Azim-abzar/main" + requestPath;
+        const rawUrl = hotfixBase + requestPath;
         const hotfix = await fetch(rawUrl, {
           headers: {
             "accept": requestPath.endsWith(".js")
               ? "application/javascript,text/javascript,*/*"
               : requestPath.endsWith(".css")
                 ? "text/css,*/*"
-                : "text/html,application/xhtml+xml,*/*"
+                : requestPath.endsWith(".mp4")
+                  ? "video/mp4,*/*"
+                  : "text/html,application/xhtml+xml,*/*"
           }
         });
         if (hotfix.ok) {
@@ -71,7 +74,9 @@ export default {
               ? "text/css; charset=utf-8"
               : requestPath.endsWith(".json")
                 ? "application/json; charset=utf-8"
-                : "text/html; charset=utf-8";
+                : requestPath.endsWith(".mp4")
+                  ? "video/mp4"
+                  : "text/html; charset=utf-8";
           headers.set("content-type", hotfixType);
           headers.set("cache-control", "no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0");
           headers.set("pragma", "no-cache");
@@ -90,10 +95,11 @@ export default {
 
     // Defense in depth: never expose source, deployment, audit, database or build internals.
     const blocked = [
-      /^\/(?:audit|database|supabase|src|scripts|tools)(?:\/|$)/i,
-      /^\/(?:server\.js|worker\.js|wrangler\.jsonc|\.assetsignore|\.gitignore|package(?:-lock)?\.json)$/i,
-      /^\/(?:HANDOVER|DEPLOYMENT_FA|TRANSFER_READY_FA|AI_AUDIT[^/]*?)\.md$/i,
-      /\.(?:sql|b64|zip|pem|key)$/i,
+      /^\/(?:audit|database|supabase|src|scripts|tools|\.github|node_modules|api)(?:\/|$)/i,
+      /^\/(?:server\.js|worker\.js|wrangler\.jsonc|\.assetsignore|\.gitignore|package(?:-lock)?\.json|metadata\.json|Dockerfile)$/i,
+      /^\/(?:HANDOVER|DEPLOYMENT_FA|TRANSFER_READY_FA|MAINTENANCE_PROTOCOL_FA|PAYMENT_SETUP_FA|PAYMENT_STATE_MACHINE_FA|README|MOTION_ENHANCEMENTS|AI_AUDIT[^/]*?)\.md$/i,
+      /^\/(?:test-[^/]*\.mjs|oops[^/]*\.txt|dummy-delete-later[^/]*\.txt|__[^/]*\.txt)$/i,
+      /\.(?:sql|b64|zip|pem|key|pdf)$/i,
       /(?:^|\/)\.env(?:\.|$)/i,
       /^\/catalog_site_mapping_908\/(?:hq-image-match-manifest\.json|product_sizes\.json|products\.jsonl|.*\.b64|.*\.zip)$/i
     ];

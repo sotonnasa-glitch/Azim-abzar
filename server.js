@@ -24,9 +24,8 @@ const SECURITY_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'Strict-Transport-Security': 'max-age=31536000; includeSubDomains; preload',
-  'X-Frame-Options': 'DENY',
   'Permissions-Policy': 'camera=(), microphone=(), geolocation=(), payment=()',
-  'Content-Security-Policy': "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://*.supabase.co;"
+  'Content-Security-Policy': "default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com data:; img-src 'self' data: blob: https://*.supabase.co; connect-src 'self' https://*.supabase.co;"
 };
 
 app.use((req, res, next) => {
@@ -105,11 +104,11 @@ app.get(['/', '/index.html'], (req, res) => {
 });
 
 const BLOCKED_STATIC_PATHS = [
-  /^\/(?:database|supabase|api|node_modules|\.github)(?:\/|$)/i,
-  /^\/(?:server\.js|wrangler\.jsonc|\.assetsignore|\.gitignore|package(?:-lock)?\.json)$/i,
-  /^\/(?:HANDOVER|DEPLOYMENT_FA|TRANSFER_READY_FA|AI_AUDIT[^/]*?)\.md$/i,
-  /\.(?:sql|b64|zip)$/i,
-  /^(?:\/(?:test-automated\.mjs|Dockerfile|README\.md|MOTION_ENHANCEMENTS\.md|oops[^/]*\.txt|dummy-delete-later[^/]*\.txt|__[^/]*\.txt))$/i,
+  /^\/(?:database|supabase|api|node_modules|\.github|audit)(?:\/|$)/i,
+  /^\/(?:server\.js|worker\.js|wrangler\.jsonc|\.assetsignore|\.gitignore|package(?:-lock)?\.json|metadata\.json)$/i,
+  /^\/(?:HANDOVER|DEPLOYMENT_FA|TRANSFER_READY_FA|MAINTENANCE_PROTOCOL_FA|PAYMENT_SETUP_FA|PAYMENT_STATE_MACHINE_FA|AI_AUDIT[^/]*?)\.md$/i,
+  /\.(?:sql|b64|zip|pem|key)$/i,
+  /^(?:\/(?:test-[^/]*\.mjs|Dockerfile|README\.md|MOTION_ENHANCEMENTS\.md|oops[^/]*\.txt|dummy-delete-later[^/]*\.txt|__[^/]*\.txt))$/i,
   /^\/(?:src|scripts|tools)(?:\/|$)/i,
   /(?:^|\/)\.env(?:\.|$)/i,
   /^\/(?:supabase-config\.example\.js|\.env\.example)$/i
@@ -130,6 +129,14 @@ app.use(express.static(__dirname, {
     res.set('Cache-Control', 'no-store, no-cache, must-revalidate, proxy-revalidate, max-age=0');
   }
 }));
+
+app.use('/api', (req, res) => {
+  res.status(404).json({ error: 'Not found' });
+});
+
+app.use((req, res) => {
+  res.status(404).sendFile(path.join(__dirname, '404.html'));
+});
 
 app.listen(PORT, '0.0.0.0', () => {
   console.log(`Azim Abzar server running at http://0.0.0.0:${PORT}`);

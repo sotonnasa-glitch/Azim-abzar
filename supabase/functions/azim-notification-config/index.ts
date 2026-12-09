@@ -336,10 +336,10 @@ Deno.serve(async(req: Request) => {
       const next = {
         sms_enabled: bool(body?.sms_enabled,current.sms_enabled),
         sms_provider: "kavenegar",
-        sms_sender: clean(body?.sms_sender,current.sms_sender,30),
+        sms_sender: clean(body?.sms_sender ?? current.sms_sender, 30),
         email_enabled: bool(body?.email_enabled,current.email_enabled),
         email_provider: "resend",
-        email_from: clean(body?.email_from,current.email_from,250),
+        email_from: clean(body?.email_from ?? current.email_from, 250),
         events: mergeObject(defaultEvents,body?.events),
         templates: {
           sms: mergeObject(defaultSmsTemplates,body?.templates?.sms),

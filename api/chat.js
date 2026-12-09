@@ -143,7 +143,6 @@ function getKnowledgeAdvisorResponse(query) {
 }
 
 const SUPABASE_URL = String(process.env.AZIM_SUPABASE_URL || process.env.SUPABASE_URL || '').replace(/\/+$/, '');
-if (!SUPABASE_URL) throw new Error('AZIM_SUPABASE_URL/SUPABASE_URL is required for the self-hosted AI backend.');
 const CHAT_RATE = new Map();
 const RATE_WINDOW_MS = 10 * 60 * 1000;
 const RATE_LIMIT = 12;
@@ -178,6 +177,7 @@ function rateLimit(req) {
 const SUPABASE_KEY = process.env.AZIM_SUPABASE_ANON_KEY || process.env.SUPABASE_ANON_KEY || process.env.SUPABASE_PUBLISHABLE_KEY || 'sb_publishable_jnrMEKAW7prmIKcnFG_ANQ_s6VFrm_3';
 
 async function getAISettings() {
+  if (!SUPABASE_URL) return null;
   try {
     const r = await fetch(SUPABASE_URL + '/rest/v1/site_content?select=payload&section_key=eq.ai_settings&limit=1', {
       headers: {

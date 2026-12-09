@@ -5,7 +5,13 @@ const SUPABASE_ANON_KEY=String(Deno.env.get("SUPABASE_ANON_KEY")??"");
 const SERVICE_KEY=(()=>{try{const x=JSON.parse(Deno.env.get("SUPABASE_SECRET_KEYS")??"{}");if(x?.default)return String(x.default)}catch{}return String(Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")??"")})();
 const SITE_URL=String(Deno.env.get("AZIM_PUBLIC_SITE_URL")??"").replace(/\/+$/,"");
 
-function json(body:unknown,status=200){return new Response(JSON.stringify(body),{status,headers:{"content-type":"application/json; charset=utf-8"}});}
+const corsHeaders = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, apikey, content-type, x-client-info",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+
+function json(body:unknown,status=200){return new Response(JSON.stringify(body),{status,headers:{...corsHeaders,"content-type":"application/json; charset=utf-8"}});}
 function bearer(req:Request){const h=req.headers.get("authorization")??"";return h.replace(/^Bearer\s+/i,"").trim();}
 async function rest(path:string,init:RequestInit={}){const h=new Headers(init.headers);h.set("apikey",SERVICE_KEY);h.set("Authorization","Bearer "+SERVICE_KEY);const r=await fetch(SUPABASE_URL+path,{...init,headers:h});const body=await r.json().catch(()=>null);return {r,body};}
 async function authUser(token:string){const r=await fetch(SUPABASE_URL+"/auth/v1/user",{headers:{apikey:SUPABASE_ANON_KEY,Authorization:"Bearer "+token}});const u=await r.json().catch(()=>null);return r.ok&&u?.id?u:null;}
@@ -20,6 +26,7 @@ async function caller(req:Request){
  return {user,role:String(row.role)};
 }
 Deno.serve(async req=>{
+ if(req.method==="OPTIONS") return new Response("ok",{headers:corsHeaders});
  if(req.method!=="POST") return json({ok:false,error:"Method not allowed"},405);
  try{
   if(!SUPABASE_URL||!SERVICE_KEY||!SUPABASE_ANON_KEY) return json({ok:false,error:"Server configuration error"},500);
