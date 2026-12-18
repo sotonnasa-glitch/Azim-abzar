@@ -1060,6 +1060,20 @@
     return r.error ? 0 : (r.count || 0);
   }
 
+  async function fetchAllPaged(buildQuery, pageSize = 1000, maxPages = 25) {
+    const rows = [];
+    for (let page = 0; page < maxPages; page++) {
+      const from = page * pageSize;
+      const to = from + pageSize - 1;
+      const r = await buildQuery().range(from, to);
+      if (r.error) return { data: null, error: r.error };
+      const chunk = Array.isArray(r.data) ? r.data : [];
+      rows.push(...chunk);
+      if (chunk.length < pageSize) break;
+    }
+    return { data: rows, error: null };
+  }
+
   async function loadDashboard() {
     const [all, active, inq, orders, customers, media] = await Promise.all([
       countTable('products'),
@@ -1086,11 +1100,11 @@
         : 'محصولی برای نمایش پیدا نشد';
     }
     const salesSince = new Date(Date.now() - 29 * 86400000).toISOString();
-    const salesResult = await state.db.from('orders')
-      .select('total,created_at,status')
+    const salesResult = await fetchAllPaged(() => state.db.from('orders')
+      .select('id,total,created_at,status')
       .gte('created_at', salesSince)
       .order('created_at', { ascending: true })
-      .limit(5000);
+      .order('id', { ascending: true }));
     renderDashboardSalesChart(salesResult.data || [], salesResult.error);
 
     const a = await state.db.from('inquiries')
@@ -1120,6 +1134,227 @@
         miniStat('مشتریان', customers) + miniStat('درخواست جدید', inq) + miniStat('سفارش‌ها', orders) +
         '</div></div>';
     }
+    loadSiteModeCard().catch(() => {});
+  }
+
+  const DEFAULT_SITE_MODE = {
+    mode: 'shop',
+    inquiry_phone: '09122394597',
+    inquiry_landline: '02155368240',
+    inquiry_whatsapp: '09122394597',
+    inquiry_telegram: '',
+    show_prices_in_inquiry: true,
+    updated_at: ''
+  };
+
+  function normalizeSiteMode(payload, isActive) {
+    if (isActive === false) return { ...DEFAULT_SITE_MODE };
+    const p = (payload && typeof payload === 'object') ? payload : {};
+    return {
+      mode: p.mode === 'inquiry' ? 'inquiry' : 'shop',
+      inquiry_phone: String(p.inquiry_phone ?? DEFAULT_SITE_MODE.inquiry_phone).trim() || DEFAULT_SITE_MODE.inquiry_phone,
+      inquiry_landline: String(p.inquiry_landline ?? DEFAULT_SITE_MODE.inquiry_landline).trim(),
+      inquiry_whatsapp: p.inquiry_whatsapp === undefined ? DEFAULT_SITE_MODE.inquiry_whatsapp : String(p.inquiry_whatsapp).trim(),
+      inquiry_telegram: String(p.inquiry_telegram ?? '').trim(),
+      show_prices_in_inquiry: p.show_prices_in_inquiry !== false,
+      updated_at: String(p.updated_at || '')
+    };
+  }
+
+  function validateSiteModeWhatsapp(raw) {
+    const v = String(raw || '').trim();
+    if (!v) return '';
+    if (/^https?:\/\//i.test(v)) {
+      try {
+        const u = new URL(v);
+        if (u.protocol !== 'https:') return null;
+        const h = u.hostname.toLowerCase();
+        if (h !== 'wa.me' && h !== 'api.whatsapp.com' && h !== 'whatsapp.com') return null;
+        return u.href;
+      } catch (_) { return null; }
+    }
+    const digits = v.replace(/[۰-۹]/g, d => String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g, d => String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).replace(/\D/g, '');
+    if (digits.length < 10 || digits.length > 15) return null;
+    return v;
+  }
+
+  function validateSiteModeTelegram(raw) {
+    const v = String(raw || '').trim();
+    if (!v) return '';
+    if (/^https?:\/\//i.test(v)) {
+      try {
+        const u = new URL(v);
+        if (u.protocol !== 'https:') return null;
+        const h = u.hostname.toLowerCase();
+        if (h !== 't.me' && h !== 'telegram.me') return null;
+        const seg = u.pathname.replace(/^\/+|\/+$/g, '').split('/')[0] || '';
+        if (!seg || ['share', 's', 'joinchat'].includes(seg.toLowerCase()) || seg.startsWith('+')) return null;
+        if (!/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(seg)) return null;
+        return '@' + seg;
+      } catch (_) { return null; }
+    }
+    const handle = v.replace(/^@+/, '');
+    if (!/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(handle)) return null;
+    if (['share', 'joinchat'].includes(handle.toLowerCase())) return null;
+    return '@' + handle;
+  }
+
+  async function fetchSiteModeRow() {
+    const r = await state.db.from('site_content')
+      .select('section_key,title,payload,is_active')
+      .eq('section_key', 'site_mode')
+      .maybeSingle();
+    if (r.error) throw r.error;
+    return normalizeSiteMode(r.data?.payload, r.data ? r.data.is_active : true);
+  }
+
+  async function saveSiteMode(next) {
+    if (!can.all()) {
+      toast('__AZICON_BLOCK__ فقط مالک یا مدیر ارشد می‌تواند حالت نمایش سایت را تغییر دهد.');
+      return false;
+    }
+    const payload = {
+      mode: next.mode === 'inquiry' ? 'inquiry' : 'shop',
+      inquiry_phone: String(next.inquiry_phone || DEFAULT_SITE_MODE.inquiry_phone).trim(),
+      inquiry_landline: String(next.inquiry_landline || '').trim(),
+      inquiry_whatsapp: String(next.inquiry_whatsapp || '').trim(),
+      inquiry_telegram: String(next.inquiry_telegram || '').trim(),
+      show_prices_in_inquiry: next.show_prices_in_inquiry !== false,
+      updated_at: new Date().toISOString()
+    };
+    const r = await state.db.from('site_content').upsert({
+      section_key: 'site_mode',
+      title: 'حالت نمایش سایت (فروشگاهی / استعلامی)',
+      payload,
+      is_active: true,
+      updated_at: payload.updated_at
+    }, { onConflict: 'section_key' });
+    if (r.error) throw r.error;
+    await audit('site_mode_change', 'site_content', 'site_mode', {
+      mode: payload.mode,
+      show_prices_in_inquiry: payload.show_prices_in_inquiry
+    });
+    return true;
+  }
+
+  function openSiteModeSettingsModal(current) {
+    if (!can.all()) return toast('__AZICON_BLOCK__ فقط مالک یا مدیر ارشد دسترسی ویرایش دارد.');
+    const html =
+      '<form id="siteModeSettingsForm" style="display:grid;gap:12px">' +
+      '<div class="muted" style="font-size:12px;line-height:1.9">وقتی سایت روی <b>حالت استعلامی</b> باشد، اطلاعات کامل محصولات نمایش داده می‌شود ولی به‌جای سبد خرید، دکمه‌های استعلام مستقیم و فرم سریع استعلام باز می‌شود.</div>' +
+      '<div class="field"><label>حالت نمایش سایت</label><select class="select" id="smMode">' +
+      '<option value="shop" ' + (current.mode === 'shop' ? 'selected' : '') + '>فروشگاهی (سبد خرید و ثبت سفارش فعال)</option>' +
+      '<option value="inquiry" ' + (current.mode === 'inquiry' ? 'selected' : '') + '>استعلامی (فقط معرفی محصول و دکمه‌های استعلام)</option>' +
+      '</select></div>' +
+      '<div class="field"><label>شماره موبایل فروش (برای دکمه تماس)</label><input class="input" id="smPhone" dir="ltr" value="' + esc(current.inquiry_phone) + '" placeholder="09122394597"></div>' +
+      '<div class="field"><label>تلفن ثابت فروشگاه (اختیاری)</label><input class="input" id="smLandline" dir="ltr" value="' + esc(current.inquiry_landline) + '" placeholder="02155368240"></div>' +
+      '<div class="field"><label>واتساپ استعلام (شماره یا لینک https://wa.me/...)</label><input class="input" id="smWhatsapp" dir="ltr" value="' + esc(current.inquiry_whatsapp) + '" placeholder="مثلاً 09122394597 — خالی بگذارید تا مخفی شود"></div>' +
+      '<div class="field"><label>آیدی تلگرام استعلام (@username یا https://t.me/username)</label><input class="input" id="smTelegram" dir="ltr" value="' + esc(current.inquiry_telegram) + '" placeholder="مثلاً @azimabzar — خالی بگذارید تا دکمه تلگرام مخفی بماند"></div>' +
+      '<label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer">' +
+      '<input type="checkbox" id="smShowPrices" ' + (current.show_prices_in_inquiry ? 'checked' : '') + '>' +
+      '<span>در حالت استعلامی قیمت محصولات همچنان نمایش داده شود</span></label>' +
+      '<div id="smStatus" class="muted" style="font-size:12px"></div>' +
+      '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:4px">' +
+      '<button type="button" class="btn ghost" id="smCancelBtn">انصراف</button>' +
+      '<button type="submit" class="btn primary" id="smSaveBtn">ذخیره تنظیمات</button>' +
+      '</div></form>';
+    openModal('تنظیمات حالت نمایش سایت و دکمه‌های استعلام', html);
+    $('smCancelBtn')?.addEventListener('click', closeModal);
+    $('siteModeSettingsForm')?.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const status = $('smStatus');
+      const waRaw = $('smWhatsapp')?.value || '';
+      const tgRaw = $('smTelegram')?.value || '';
+      const waVal = validateSiteModeWhatsapp(waRaw);
+      const tgVal = validateSiteModeTelegram(tgRaw);
+      if (waVal === null) {
+        if (status) status.textContent = '__AZICON_ERROR__ مقدار واتساپ معتبر نیست (شماره یا لینک https://wa.me/... وارد کنید).';
+        return;
+      }
+      if (tgVal === null) {
+        if (status) status.textContent = '__AZICON_ERROR__ مقدار تلگرام معتبر نیست (@username یا لینک https://t.me/... وارد کنید).';
+        return;
+      }
+      const btn = $('smSaveBtn');
+      if (btn) btn.disabled = true;
+      if (status) status.textContent = 'در حال ذخیره…';
+      try {
+        await saveSiteMode({
+          mode: $('smMode')?.value === 'inquiry' ? 'inquiry' : 'shop',
+          inquiry_phone: $('smPhone')?.value || DEFAULT_SITE_MODE.inquiry_phone,
+          inquiry_landline: $('smLandline')?.value || '',
+          inquiry_whatsapp: waVal,
+          inquiry_telegram: tgVal,
+          show_prices_in_inquiry: Boolean($('smShowPrices')?.checked)
+        });
+        toast('__AZICON_SUCCESS__ تنظیمات حالت سایت ذخیره شد.');
+        closeModal();
+        await loadSiteModeCard();
+      } catch (err) {
+        if (status) status.textContent = '__AZICON_ERROR__ ' + errorText(err);
+      } finally {
+        if (btn) btn.disabled = false;
+      }
+    });
+  }
+
+  async function loadSiteModeCard() {
+    const el = $('siteModePanel');
+    if (!el || !state.db) return;
+    let mode;
+    try {
+      mode = await fetchSiteModeRow();
+    } catch (err) {
+      el.innerHTML = '<div class="panel-head"><div><h2>حالت نمایش سایت</h2><div class="muted">دریافت وضعیت فعلی ناموفق بود: ' + esc(errorText(err)) + '</div></div></div>';
+      return;
+    }
+    const isInq = mode.mode === 'inquiry';
+    const nextMode = isInq ? 'shop' : 'inquiry';
+    const badgeHtml = isInq
+      ? '<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:rgba(245,185,0,.14);border:1px solid rgba(245,185,0,.4);color:#ffd659;font-size:12px;font-weight:800">حالت استعلامی فعال</span>'
+      : '<span style="display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;background:rgba(46,213,115,.14);border:1px solid rgba(46,213,115,.4);color:#7ce7a2;font-size:12px;font-weight:800">حالت فروشگاهی فعال</span>';
+    const desc = isInq
+      ? 'اطلاعات محصولات نمایش داده می‌شود؛ به‌جای سبد خرید، پنجره استعلام مستقیم (تماس، فرم استعلام، کپی مشخصات' +
+        (mode.inquiry_whatsapp ? '، واتساپ' : '') + (mode.inquiry_telegram ? '، تلگرام' : '') +
+        ') باز می‌شود. نمایش قیمت: ' + (mode.show_prices_in_inquiry ? 'روشن' : 'مخفی') + '.'
+      : 'سبد خرید و ثبت سفارش عادی برای مشتریان فعال است. با یک کلیک می‌توانید سایت را به حالت کاتالوگ استعلامی تغییر دهید.';
+    const controls = can.all()
+      ? '<div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">' +
+        '<button type="button" class="btn ' + (isInq ? 'secondary' : 'primary') + '" id="siteModeToggleBtn">' +
+        (isInq ? 'تغییر به حالت فروشگاهی' : 'تغییر به حالت استعلامی') + '</button>' +
+        '<button type="button" class="btn ghost" id="siteModeSettingsBtn">تنظیم راه‌های استعلام</button>' +
+        '</div>'
+      : '<div class="muted" style="font-size:12px">تغییر حالت سایت فقط توسط مالک یا مدیر ارشد انجام می‌شود.</div>';
+    const contactChips =
+      '<div style="display:flex;flex-wrap:wrap;gap:6px;margin-top:4px;font-size:11.5px">' +
+      '<span style="padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)">موبایل: <bdi dir="ltr">' + esc(mode.inquiry_phone || '—') + '</bdi></span>' +
+      '<span style="padding:3px 9px;border-radius:999px;background:rgba(255,255,255,.05);border:1px solid rgba(255,255,255,.1)">ثابت: <bdi dir="ltr">' + esc(mode.inquiry_landline || '—') + '</bdi></span>' +
+      '<span style="padding:3px 9px;border-radius:999px;background:rgba(37,211,102,.1);border:1px solid rgba(37,211,102,.28);color:#8ff5b7">واتساپ: <bdi dir="ltr">' + esc(mode.inquiry_whatsapp || 'خاموش') + '</bdi></span>' +
+      '<span style="padding:3px 9px;border-radius:999px;background:rgba(34,158,217,.12);border:1px solid rgba(34,158,217,.3);color:#9be2ff">تلگرام: <bdi dir="ltr">' + esc(mode.inquiry_telegram || 'تنظیم نشده (مخفی)') + '</bdi></span>' +
+      '</div>';
+    el.innerHTML =
+      '<div class="panel-head" style="gap:12px;flex-wrap:wrap">' +
+      '<div style="display:grid;gap:6px">' +
+      '<div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">حالت نمایش سایت</h2>' + badgeHtml + '</div>' +
+      '<div class="muted" style="font-size:12px;line-height:1.8">' + esc(desc) + '</div>' +
+      contactChips +
+      '</div>' + controls + '</div>';
+
+    $('siteModeSettingsBtn')?.addEventListener('click', () => openSiteModeSettingsModal(mode));
+    $('siteModeToggleBtn')?.addEventListener('click', async (e) => {
+      const btn = e.currentTarget;
+      btn.disabled = true;
+      try {
+        await saveSiteMode({ ...mode, mode: nextMode });
+        toast(nextMode === 'inquiry'
+          ? '__AZICON_SUCCESS__ سایت به حالت استعلامی تغییر کرد.'
+          : '__AZICON_SUCCESS__ سایت به حالت فروشگاهی تغییر کرد.');
+        await loadSiteModeCard();
+      } catch (err) {
+        toast('__AZICON_ERROR__ ' + errorText(err));
+        btn.disabled = false;
+      }
+    });
   }
 
   function renderDashboardSalesChart(rows, error) {
@@ -1667,19 +1902,21 @@
 
   async function loadProducts() {
     await ensureCaches();
-    let q = state.db.from('products')
-      .select('id,name,brand,cat,code,badge,description,img,original_price,price,page,category_name,is_active,stock_quantity,stock_tracking_enabled,variants,discount_type,discount_value,discount_is_active,discount_starts_at,discount_ends_at,updated_at,created_at')
-      .order('code', { ascending: true }).order('updated_at', { ascending: false }).limit(1000);
     const search = $('productSearch').value.trim();
     const status = $('productStatus').value;
     const category = $('productCategoryFilter')?.value || '';
-    if (status) q = q.eq('is_active', status === 'true');
-    if (category) q = q.eq('category_name', category);
-    if (search) {
-      const s = search.replace(/[%(),]/g, ' ');
-      q = q.or('name.ilike.%' + s + '%,brand.ilike.%' + s + '%,code.ilike.%' + s + '%,category_name.ilike.%' + s + '%');
-    }
-    const r = await q;
+    const r = await fetchAllPaged(() => {
+      let q = state.db.from('products')
+        .select('id,name,brand,cat,code,badge,description,img,original_price,price,page,category_name,is_active,stock_quantity,stock_tracking_enabled,variants,discount_type,discount_value,discount_is_active,discount_starts_at,discount_ends_at,updated_at,created_at')
+        .order('code', { ascending: true }).order('updated_at', { ascending: false }).order('id', { ascending: true });
+      if (status) q = q.eq('is_active', status === 'true');
+      if (category) q = q.eq('category_name', category);
+      if (search) {
+        const s = search.replace(/[%(),]/g, ' ');
+        q = q.or('name.ilike.%' + s + '%,brand.ilike.%' + s + '%,code.ilike.%' + s + '%,category_name.ilike.%' + s + '%');
+      }
+      return q;
+    });
     if (r.error) return showSectionError('productsTable', r.error);
     let rows = r.data || [];
     const variantFilter = $('productVariantFilter')?.value || '';
@@ -2097,10 +2334,10 @@
       if (content.error) throw content.error;
       if (categories.error) throw categories.error;
       if (brands.error) throw brands.error;
-      const allProducts = await state.db.from('products')
+      const allProducts = await fetchAllPaged(() => state.db.from('products')
         .select('id,name,brand,cat,code,badge,description,img,original_price,price,page,category_name,is_active,stock_quantity,stock_tracking_enabled,variants,discount_type,discount_value,discount_is_active,discount_starts_at,discount_ends_at,updated_at,created_at')
         .order('code', { ascending: true })
-        .limit(2000);
+        .order('id', { ascending: true }));
       if (allProducts.error) throw allProducts.error;
       const backup = {
         exported_at: new Date().toISOString(),
@@ -3002,16 +3239,16 @@
   }
 
   async function loadCustomersForOrder() {
-    const r = await state.db.from('customers').select('id,full_name,mobile').order('full_name').limit(2000);
+    const r = await fetchAllPaged(() => state.db.from('customers').select('id,full_name,mobile').order('full_name').order('id'));
     if (r.error) throw r.error;
     return r.data || [];
   }
 
   async function loadProductsForOrder() {
     if (state.productCacheLoaded) return state.orderProducts;
-    const r = await state.db.from('products')
+    const r = await fetchAllPaged(() => state.db.from('products')
       .select('id,name,code,price,is_active,discount_type,discount_value,discount_is_active,discount_starts_at,discount_ends_at,variants')
-      .order('name').limit(2000);
+      .order('name').order('id'));
     if (r.error) throw r.error;
     state.orderProducts = r.data || [];
     state.productCacheLoaded = true;
@@ -3970,10 +4207,10 @@
 
   async function loadDiscountReferenceData() {
     const [p,c,b,cu] = await Promise.all([
-      state.db.from('products').select('id,name,code,brand,category_name').order('name').limit(1000),
+      fetchAllPaged(() => state.db.from('products').select('id,name,code,brand,category_name').order('name').order('id')),
       state.db.from('categories').select('id,name,slug').order('sort_order').order('name'),
       state.db.from('brands').select('id,name').order('sort_order').order('name'),
-      state.db.from('customers').select('id,full_name,mobile,email').order('full_name').limit(1000)
+      fetchAllPaged(() => state.db.from('customers').select('id,full_name,mobile,email').order('full_name').order('id'))
     ]);
     if (p.error) throw p.error;
     if (c.error) throw c.error;
@@ -5252,7 +5489,7 @@
       countTable('products'),
       countTable('products', q=>q.eq('is_active',true)),
       countTable('products', q=>q.not('variants','is',null)),
-      state.db.from('ai_usage_logs').select('output_tokens,success,created_at').gte('created_at',startOfDay.toISOString()).limit(5000)
+      fetchAllPaged(() => state.db.from('ai_usage_logs').select('id,output_tokens,success,created_at').gte('created_at',startOfDay.toISOString()).order('id'))
     ]);
     $('aipTotal').textContent=Number(tot||0).toLocaleString('fa-IR');
     $('aipActive').textContent=Number(active||0).toLocaleString('fa-IR');
@@ -5556,8 +5793,8 @@
     const since=new Date(Date.now()-days*86400000).toISOString();
     el.innerHTML='<div class="az-skeleton"></div>';
     const [o,i]=await Promise.all([
-      state.db.from('orders').select('id,order_code,total,discount,shipping_cost,status,payment_status,created_at').gte('created_at',since).not('status','eq','cancelled').order('created_at',{ascending:true}).limit(5000),
-      state.db.from('order_items').select('order_id,product_name,quantity,line_total')
+      fetchAllPaged(()=>state.db.from('orders').select('id,order_code,total,discount,shipping_cost,status,payment_status,created_at').gte('created_at',since).not('status','eq','cancelled').order('created_at',{ascending:true}).order('id',{ascending:true})),
+      fetchAllPaged(()=>state.db.from('order_items').select('id,order_id,product_name,quantity,line_total').order('id',{ascending:true}))
     ]);
     if(o.error||i.error){ el.innerHTML='<div class="empty">__AZICON_ERROR__ دریافت گزارش فروش ناموفق بود: '+esc(errorText(o.error||i.error))+'</div>'; return; }
     const orders=o.data||[], items=i.data||[];

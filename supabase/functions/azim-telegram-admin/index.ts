@@ -74,6 +74,41 @@ function isSensitiveSiteContentKey(key: string) {
   return SENSITIVE_SITE_CONTENT_KEYS.has(String(key || "").trim());
 }
 
+function normalizeDigits(value: unknown) {
+  return String(value ?? "")
+    .replace(/[۰-۹]/g, (d) => String("۰۱۲۳۴۵۶۷۸۹".indexOf(d)))
+    .replace(/[٠-٩]/g, (d) => String("٠١٢٣٤٥٦٧٨٩".indexOf(d)));
+}
+
+function normalizeCode(value: unknown) {
+  return normalizeDigits(value).trim().toUpperCase();
+}
+
+function normalizePriceText(value: unknown) {
+  return normalizeDigits(value).replace(/[٬,،_\s]/g, "");
+}
+
+function escapeIlike(value: string) {
+  return value.replace(/[\\%_,]/g, " ").trim();
+}
+
+function truncateTelegram(text: string, max = 3800) {
+  const s = String(text ?? "");
+  return s.length > max ? s.slice(0, max - 1) + "…" : s;
+}
+
+function safeCallbackData(prefix: string, raw: string) {
+  const enc = new TextEncoder();
+  const full = prefix + String(raw ?? "");
+  if (enc.encode(full).length <= 64) return full;
+  let out = prefix;
+  for (const ch of String(raw ?? "")) {
+    if (enc.encode(out + ch).length > 64) break;
+    out += ch;
+  }
+  return out;
+}
+
 async function recordTelegramAudit(
   action: string,
   entity: string,
@@ -130,6 +165,9 @@ function mainMenuMarkup() {
       [
         { text: "🛑 غیرفعال‌ها", callback_data: "inactive" },
         { text: "⚙️ تنظیمات سایت", callback_data: "site_content" },
+      ],
+      [
+        { text: "🏪 حالت سایت (فروش / استعلام)", callback_data: "site_mode_menu" },
       ],
       [
         { text: "🛠 وضعیت دیتابیس", callback_data: "pingdb" },
@@ -474,14 +512,20 @@ async function showOrder(chatId: number | string, code: string) {
 
 async function showReport(chatId: number | string) {
   const supabase = await getSupabase();
-  const { data, error } = await supabase
-    .from("orders")
-    .select("total,status,payment_status,shipping_status")
-    .limit(5000);
-
-  if (error) throw error;
-
-  const rows = data ?? [];
+  const rows: any[] = [];
+  const pageSize = 1000;
+  for (let page = 0; page < 25; page++) {
+    const from = page * pageSize;
+    const { data, error } = await supabase
+      .from("orders")
+      .select("id,total,status,payment_status,shipping_status")
+      .order("id", { ascending: true })
+      .range(from, from + pageSize - 1);
+    if (error) throw error;
+    const chunk = data ?? [];
+    rows.push(...chunk);
+    if (chunk.length < pageSize) break;
+  }
   let registeredSales = 0;
   let paidSales = 0;
   let paidCount = 0;
@@ -852,25 +896,27 @@ async function searchProducts(chatId: number | string, query: string) {
   }
 
   const supabase = await getSupabase();
+  const qNorm = escapeIlike(q.replace(/[يى]/g, "ی").replace(/ك/g, "ک"));
+  const qCode = normalizeCode(q);
   const exact = await supabase.from("products")
     .select("name,code,brand,category_name,price,is_active")
-    .eq("code", q).maybeSingle();
+    .eq("code", qCode).maybeSingle();
   if (exact.error) throw exact.error;
 
   let data: any[] = exact.data ? [exact.data] : [];
-  if (!data.length) {
+  if (!data.length && qNorm) {
     const byName = await supabase.from("products")
       .select("name,code,brand,category_name,price,is_active")
-      .ilike("name", "%" + q + "%")
+      .ilike("name", "%" + qNorm + "%")
       .order("name")
       .limit(10);
     if (byName.error) throw byName.error;
     data = byName.data ?? [];
   }
-  if (!data.length) {
+  if (!data.length && qNorm) {
     const byBrand = await supabase.from("products")
       .select("name,code,brand,category_name,price,is_active")
-      .ilike("brand", "%" + q + "%")
+      .ilike("brand", "%" + qNorm + "%")
       .order("name")
       .limit(10);
     if (byBrand.error) throw byBrand.error;
@@ -889,7 +935,7 @@ async function searchProducts(chatId: number | string, query: string) {
 
   const rows = data.map((p: any) => [{
     text: (p.is_active ? "✅ " : "⛔ ") + p.code + " — " + String(p.name).slice(0, 35),
-    callback_data: "product:" + p.code,
+    callback_data: safeCallbackData("product:", p.code),
   }]);
   rows.push([{ text: "⬅️ مدیریت محصولات", callback_data: "products_menu" }]);
 
@@ -898,7 +944,8 @@ async function searchProducts(chatId: number | string, query: string) {
   });
 }
 
-async function showProduct(chatId: number | string, code: string) {
+async function showProduct(chatId: number | string, rawCode: string) {
+  const code = normalizeCode(rawCode);
   const supabase = await getSupabase();
   const { data, error } = await supabase.from("products")
     .select("name,code,brand,category_name,price,base_price,is_active,variants")
@@ -912,16 +959,19 @@ async function showProduct(chatId: number | string, code: string) {
     return;
   }
 
+  const variantsPreview = data.variants ? JSON.stringify(data.variants).slice(0, 1200) : "—";
   await sendText(chatId,
-    "🧰 محصول\n\n" +
-    "نام: " + data.name + "\n" +
-    "کد: " + data.code + "\n" +
-    "برند: " + (data.brand ?? "-") + "\n" +
-    "دسته: " + (data.category_name ?? "-") + "\n" +
-    "قیمت: " + money(data.price) + "\n" +
-    "قیمت پایه: " + money(data.base_price) + "\n" +
-    "وضعیت: " + (data.is_active ? "فعال ✅" : "غیرفعال ⛔") + "\n" +
-    "تنوع: " + (data.variants ? JSON.stringify(data.variants) : "—"),
+    truncateTelegram(
+      "🧰 محصول\n\n" +
+      "نام: " + data.name + "\n" +
+      "کد: " + data.code + "\n" +
+      "برند: " + (data.brand ?? "-") + "\n" +
+      "دسته: " + (data.category_name ?? "-") + "\n" +
+      "قیمت: " + money(data.price) + "\n" +
+      "قیمت پایه: " + money(data.base_price) + "\n" +
+      "وضعیت: " + (data.is_active ? "فعال ✅" : "غیرفعال ⛔") + "\n" +
+      "تنوع: " + variantsPreview
+    ),
     { reply_markup: productActionsMarkup(data.code, Boolean(data.is_active)) }
   );
 }
@@ -939,7 +989,7 @@ async function showCategories(chatId: number | string) {
       .select("id", { count: "exact", head: true })
       .eq("category_name", c.name).eq("is_active", true);
     if (result.error) throw result.error;
-    rows.push([{ text: "🗂 " + c.name + " (" + String(result.count ?? 0) + ")", callback_data: "category:" + c.slug }]);
+    rows.push([{ text: "🗂 " + c.name + " (" + String(result.count ?? 0) + ")", callback_data: safeCallbackData("category:", c.slug) }]);
   }
   rows.push([{ text: "⬅️ منوی اصلی", callback_data: "menu" }]);
 
@@ -960,7 +1010,7 @@ async function showCategory(chatId: number | string, slug: string) {
 
   const rows = (data ?? []).map((p: any) => [{
     text: (p.is_active ? "✅ " : "⛔ ") + p.code + " — " + String(p.name).slice(0, 32),
-    callback_data: "product:" + p.code,
+    callback_data: safeCallbackData("product:", p.code),
   }]);
   rows.push([{ text: "⬅️ دسته‌بندی‌ها", callback_data: "categories" }]);
 
@@ -973,7 +1023,7 @@ function siteContentMarkup(rows: any[]) {
   const out: any[] = [];
   for (const x of rows) {
     if (isSensitiveSiteContentKey(x.section_key)) continue;
-    out.push([{ text: (x.is_active ? "✅ " : "⛔ ") + (x.title || x.section_key), callback_data: "site_view:" + x.section_key }]);
+    out.push([{ text: (x.is_active ? "✅ " : "⛔ ") + (x.title || x.section_key), callback_data: safeCallbackData("site_view:", x.section_key) }]);
   }
   out.push([{ text: "⬅️ منوی اصلی", callback_data: "menu" }]);
   return { inline_keyboard: out };
@@ -1052,6 +1102,10 @@ async function handleReplyMessage(msg: any) {
     const title = text.trim();
     if (!key || !title) {
       await sendText(msg.chat.id, "عنوان معتبر وارد کن.");
+      return true;
+    }
+    if (isSensitiveSiteContentKey(key)) {
+      await sendText(msg.chat.id, "⛔ این بخش حساس است و از طریق ربات قابل ویرایش نیست.");
       return true;
     }
     if (title.length > 160) {
@@ -1187,8 +1241,9 @@ async function handleReplyMessage(msg: any) {
 
   if (replyText.startsWith("💰 قیمت جدید محصول")) {
     const match = replyText.match(/کد:\s*(\S+)/);
-    const raw = text.replace(/[٬,،\s]/g, "");
+    const raw = normalizePriceText(text);
     if (!match) return false;
+    const code = normalizeCode(match[1]);
     if (!/^\d+$/.test(raw)) {
       await sendText(msg.chat.id, "قیمت باید فقط عدد باشد.");
       return true;
@@ -1196,10 +1251,10 @@ async function handleReplyMessage(msg: any) {
     const supabase = await getSupabase();
     const { data, error } = await supabase.from("products")
       .update({ price: Number(raw), updated_at: new Date().toISOString() })
-      .eq("code", match[1]).select("name,code,price,is_active").maybeSingle();
+      .eq("code", code).select("name,code,price,is_active").maybeSingle();
     if (error) throw error;
     if (!data) {
-      await sendText(msg.chat.id, "محصول پیدا نشد: " + match[1]);
+      await sendText(msg.chat.id, "محصول پیدا نشد: " + code);
       return true;
     }
     await recordTelegramAudit("telegram_product_price_update", "products", String(data.code), {
@@ -1217,14 +1272,15 @@ async function handleReplyMessage(msg: any) {
       await sendText(msg.chat.id, "فرمت درست: CODE فعال یا CODE غیرفعال");
       return true;
     }
+    const code = normalizeCode(parts[0]);
     const active = parts[1] === "فعال" || parts[1] === "فعال‌سازی";
     const supabase = await getSupabase();
     const { data, error } = await supabase.from("products")
       .update({ is_active: active, updated_at: new Date().toISOString() })
-      .eq("code", parts[0]).select("name,code,price,is_active").maybeSingle();
+      .eq("code", code).select("name,code,price,is_active").maybeSingle();
     if (error) throw error;
     if (!data) {
-      await sendText(msg.chat.id, "محصول پیدا نشد: " + parts[0]);
+      await sendText(msg.chat.id, "محصول پیدا نشد: " + code);
       return true;
     }
     await recordTelegramAudit("telegram_product_status_update", "products", String(data.code), {
@@ -1237,18 +1293,19 @@ async function handleReplyMessage(msg: any) {
   }
 
   if (replyText.startsWith("💰 تغییر قیمت")) {
-    const parts = text.replace(/[٬,،]/g, "").split(/\s+/);
+    const parts = normalizeDigits(text).replace(/[٬,،]/g, "").trim().split(/\s+/);
     if (parts.length !== 2 || !/^\d+$/.test(parts[1])) {
       await sendText(msg.chat.id, "فرمت درست: CODE AMOUNT");
       return true;
     }
+    const code = normalizeCode(parts[0]);
     const supabase = await getSupabase();
     const { data, error } = await supabase.from("products")
       .update({ price: Number(parts[1]), updated_at: new Date().toISOString() })
-      .eq("code", parts[0]).select("name,code,price,is_active").maybeSingle();
+      .eq("code", code).select("name,code,price,is_active").maybeSingle();
     if (error) throw error;
     if (!data) {
-      await sendText(msg.chat.id, "محصول پیدا نشد: " + parts[0]);
+      await sendText(msg.chat.id, "محصول پیدا نشد: " + code);
       return true;
     }
     await recordTelegramAudit("telegram_product_price_update", "products", String(data.code), {
@@ -1257,6 +1314,19 @@ async function handleReplyMessage(msg: any) {
     await sendText(msg.chat.id, "✅ قیمت «" + data.name + "» به " + money(data.price) + " تغییر کرد.", {
       reply_markup: productActionsMarkup(data.code, Boolean(data.is_active)),
     });
+    return true;
+  }
+
+  if (replyText.startsWith("🛠 ویرایش تنظیمات استعلام:")) {
+    const fieldMatch = replyText.match(/فیلد:\s*(inquiry_phone|inquiry_landline|inquiry_whatsapp|inquiry_telegram)/);
+    if (!fieldMatch) return false;
+    const field = fieldMatch[1] as "inquiry_phone" | "inquiry_landline" | "inquiry_whatsapp" | "inquiry_telegram";
+    const result = await updateSiteModeField(field, text, msg.chat.id);
+    if (!result.ok) {
+      await sendText(msg.chat.id, "❌ " + result.error);
+      return true;
+    }
+    await showSiteModeMenu(msg.chat.id, result.message);
     return true;
   }
 
@@ -1308,6 +1378,52 @@ async function handleCallbackQuery(query: any) {
 
   if (data === "site_content") {
     await showSiteContent(chatId);
+    return;
+  }
+
+  if (data === "site_mode_menu") {
+    await showSiteModeMenu(chatId);
+    return;
+  }
+
+  if (data === "site_mode_set:shop" || data === "site_mode_set:inquiry") {
+    const nextMode = data.endsWith(":inquiry") ? "inquiry" : "shop";
+    const current = await getSiteMode();
+    await saveSiteMode({ ...current, mode: nextMode }, chatId);
+    await showSiteModeMenu(chatId, nextMode === "inquiry"
+      ? "✅ سایت روی «حالت استعلامی» قرار گرفت.\nالان به‌جای سبد خرید، دکمه‌های استعلام به مشتری نمایش داده می‌شود."
+      : "✅ سایت روی «حالت فروشگاهی» قرار گرفت.\nالان سبد خرید و ثبت سفارش عادی فعال است.");
+    return;
+  }
+
+  if (data === "site_mode_toggle_prices") {
+    const current = await getSiteMode();
+    const nextShow = !current.show_prices_in_inquiry;
+    await saveSiteMode({ ...current, show_prices_in_inquiry: nextShow }, chatId);
+    await showSiteModeMenu(chatId, nextShow
+      ? "✅ نمایش قیمت در حالت استعلامی روشن شد."
+      : "✅ قیمت‌ها در حالت استعلامی مخفی شدند.");
+    return;
+  }
+
+  if (data.startsWith("site_mode_edit:")) {
+    const field = data.slice("site_mode_edit:".length);
+    const meta: Record<string, { label: string; hint: string }> = {
+      inquiry_phone: { label: "شماره موبایل فروش", hint: "مثال: 09122394597" },
+      inquiry_landline: { label: "تلفن ثابت فروشگاه", hint: "مثال: 02155368240 (یا - برای مخفی کردن)" },
+      inquiry_whatsapp: { label: "شماره یا لینک واتساپ", hint: "مثال: 09122394597 یا https://wa.me/989122394597 (یا - برای مخفی کردن)" },
+      inquiry_telegram: { label: "آیدی یا لینک تلگرام", hint: "مثال: @azimabzar یا https://t.me/azimabzar (یا - برای مخفی کردن دکمه تلگرام)" },
+    };
+    const info = meta[field];
+    if (!info) {
+      await sendText(chatId, "فیلد نامعتبر است.");
+      return;
+    }
+    await sendText(
+      chatId,
+      "🛠 ویرایش تنظیمات استعلام: " + info.label + "\nفیلد: " + field + "\n" + info.hint + "\n\nمقدار جدید را به همین پیام Reply کن:",
+      { reply_markup: forceReplyMarkup() }
+    );
     return;
   }
 
@@ -1390,7 +1506,8 @@ async function handleCallbackQuery(query: any) {
   }
 
   if (data.startsWith("product_toggle:")) {
-    const [, code, activeRaw] = data.split(":");
+    const [, rawCode, activeRaw] = data.split(":");
+    const code = normalizeCode(rawCode);
     const active = activeRaw === "1";
     const supabase = await getSupabase();
     const { data: product, error } = await supabase.from("products")
@@ -1398,6 +1515,9 @@ async function handleCallbackQuery(query: any) {
       .eq("code", code).select("name,code,price,is_active").maybeSingle();
     if (error) throw error;
     if (!product) throw new Error("محصول پیدا نشد: " + code);
+    await recordTelegramAudit("telegram_product_status_update", "products", String(product.code), {
+      code: product.code, name: product.name, is_active: product.is_active, actor_ref: String(chatId),
+    });
     await sendText(chatId, "✅ محصول «" + product.name + "» " + (active ? "فعال" : "غیرفعال") + " شد.", {
       reply_markup: productActionsMarkup(product.code, Boolean(product.is_active)),
     });
@@ -1914,6 +2034,198 @@ async function handleCallbackQuery(query: any) {
   await sendText(chatId, "دکمه شناخته نشد.", { reply_markup: mainMenuMarkup() });
 }
 
+const DEFAULT_SITE_MODE = {
+  mode: "shop",
+  inquiry_phone: "09122394597",
+  inquiry_landline: "02155368240",
+  inquiry_whatsapp: "09122394597",
+  inquiry_telegram: "",
+  show_prices_in_inquiry: true,
+};
+
+function validateTgWhatsapp(raw: string): string | null {
+  const v = String(raw || "").trim();
+  if (!v || v === "-") return "";
+  if (/^https?:\/\//i.test(v)) {
+    try {
+      const u = new URL(v);
+      if (u.protocol !== "https:") return null;
+      const h = u.hostname.toLowerCase();
+      if (h !== "wa.me" && h !== "api.whatsapp.com" && h !== "whatsapp.com") return null;
+      return u.href;
+    } catch { return null; }
+  }
+  const digits = normalizeDigits(v).replace(/\D/g, "");
+  if (digits.length < 10 || digits.length > 15) return null;
+  return normalizeDigits(v).replace(/[^\d+]/g, "");
+}
+
+function validateTgHandle(raw: string): string | null {
+  const v = String(raw || "").trim();
+  if (!v || v === "-") return "";
+  if (/^https?:\/\//i.test(v)) {
+    try {
+      const u = new URL(v);
+      if (u.protocol !== "https:") return null;
+      const h = u.hostname.toLowerCase();
+      if (h !== "t.me" && h !== "telegram.me") return null;
+      const seg = u.pathname.replace(/^\/+|\/+$/g, "").split("/")[0] || "";
+      if (!seg || ["share", "s", "joinchat"].includes(seg.toLowerCase()) || seg.startsWith("+")) return null;
+      if (!/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(seg)) return null;
+      return "@" + seg;
+    } catch { return null; }
+  }
+  const handle = v.replace(/^@+/, "");
+  if (!/^[a-zA-Z][a-zA-Z0-9_]{3,31}$/.test(handle)) return null;
+  if (["share", "joinchat"].includes(handle.toLowerCase())) return null;
+  return "@" + handle;
+}
+
+function validateTgPhone(raw: string, required: boolean): string | null {
+  const v = String(raw || "").trim();
+  if (!v || v === "-") return required ? null : "";
+  const cleaned = normalizeDigits(v).replace(/[^\d+]/g, "");
+  const digits = cleaned.replace(/\D/g, "");
+  if (digits.length < 7 || digits.length > 15) return null;
+  return cleaned;
+}
+
+async function getSiteMode() {
+  const supabase = await getSupabase();
+  const { data, error } = await supabase
+    .from("site_content")
+    .select("payload,is_active")
+    .eq("section_key", "site_mode")
+    .maybeSingle();
+  if (error) throw error;
+  const p = (data?.is_active !== false && data?.payload && typeof data.payload === "object")
+    ? data.payload
+    : {};
+  return {
+    mode: p.mode === "inquiry" ? "inquiry" : "shop",
+    inquiry_phone: String(p.inquiry_phone ?? DEFAULT_SITE_MODE.inquiry_phone).trim() || DEFAULT_SITE_MODE.inquiry_phone,
+    inquiry_landline: String(p.inquiry_landline ?? DEFAULT_SITE_MODE.inquiry_landline).trim(),
+    inquiry_whatsapp: p.inquiry_whatsapp === undefined ? DEFAULT_SITE_MODE.inquiry_whatsapp : String(p.inquiry_whatsapp).trim(),
+    inquiry_telegram: String(p.inquiry_telegram ?? "").trim(),
+    show_prices_in_inquiry: p.show_prices_in_inquiry !== false,
+  };
+}
+
+async function saveSiteMode(next: typeof DEFAULT_SITE_MODE, chatId: number | string) {
+  const supabase = await getSupabase();
+  const nowIso = new Date().toISOString();
+  const payload = {
+    mode: next.mode === "inquiry" ? "inquiry" : "shop",
+    inquiry_phone: String(next.inquiry_phone || DEFAULT_SITE_MODE.inquiry_phone).trim(),
+    inquiry_landline: String(next.inquiry_landline || "").trim(),
+    inquiry_whatsapp: String(next.inquiry_whatsapp || "").trim(),
+    inquiry_telegram: String(next.inquiry_telegram || "").trim(),
+    show_prices_in_inquiry: next.show_prices_in_inquiry !== false,
+    updated_at: nowIso,
+  };
+  const { error } = await supabase.from("site_content").upsert({
+    section_key: "site_mode",
+    title: "حالت نمایش سایت (فروشگاهی / استعلامی)",
+    payload,
+    is_active: true,
+    updated_at: nowIso,
+  }, { onConflict: "section_key" });
+  if (error) throw error;
+  await recordTelegramAudit("telegram_site_mode_change", "site_content", "site_mode", {
+    mode: payload.mode,
+    show_prices_in_inquiry: payload.show_prices_in_inquiry,
+    actor_ref: String(chatId),
+  });
+  return payload;
+}
+
+async function updateSiteModeField(
+  field: "inquiry_phone" | "inquiry_landline" | "inquiry_whatsapp" | "inquiry_telegram",
+  rawValue: string,
+  chatId: number | string
+): Promise<{ ok: boolean; error?: string; message?: string }> {
+  let validated: string | null = null;
+  let label = "";
+  if (field === "inquiry_phone") {
+    validated = validateTgPhone(rawValue, true);
+    label = "شماره موبایل فروش";
+  } else if (field === "inquiry_landline") {
+    validated = validateTgPhone(rawValue, false);
+    label = "تلفن ثابت فروشگاه";
+  } else if (field === "inquiry_whatsapp") {
+    validated = validateTgWhatsapp(rawValue);
+    label = "واتساپ استعلام";
+  } else if (field === "inquiry_telegram") {
+    validated = validateTgHandle(rawValue);
+    label = "آیدی تلگرام استعلام";
+  }
+  if (validated === null) {
+    return { ok: false, error: "مقدار واردشده برای " + label + " معتبر نیست." };
+  }
+  const current = await getSiteMode();
+  const next = { ...current, [field]: validated };
+  await saveSiteMode(next, chatId);
+  await recordTelegramAudit("telegram_site_mode_contact_update", "site_content", "site_mode", {
+    field,
+    value_set: Boolean(validated),
+    actor_ref: String(chatId),
+  });
+  return {
+    ok: true,
+    message: validated
+      ? "✅ " + label + " بروزرسانی شد: " + validated
+      : "✅ " + label + " پاک شد.",
+  };
+}
+
+async function showSiteModeMenu(chatId: number | string, prefix = "") {
+  const current = await getSiteMode();
+  const isInq = current.mode === "inquiry";
+  const text =
+    (prefix ? prefix + "\n\n" : "") +
+    "🏪 حالت نمایش سایت:\n" +
+    "وضعیت فعلی: " + (isInq ? "📋 حالت استعلامی (فقط معرفی محصول + استعلام)" : "🛒 حالت فروشگاهی (سبد خرید و سفارش فعال)") + "\n" +
+    "نمایش قیمت در حالت استعلامی: " + (current.show_prices_in_inquiry ? "روشن" : "مخفی") + "\n\n" +
+    "📱 موبایل فروش: " + current.inquiry_phone + "\n" +
+    "☎️ تلفن ثابت: " + (current.inquiry_landline || "مخفی") + "\n" +
+    "💬 واتساپ: " + (current.inquiry_whatsapp || "مخفی") + "\n" +
+    "✈️ تلگرام: " + (current.inquiry_telegram || "تنظیم نشده (دکمه مخفی است)") + "\n\n" +
+    "دستورات سریع:\n" +
+    "/mode shop | /mode inquiry\n" +
+    "/mode wa 0912...\n" +
+    "/mode tg @yourid\n" +
+    "/mode phone 0912... | /mode landline 021...";
+
+  await sendText(chatId, text, {
+    reply_markup: {
+      inline_keyboard: [
+        [
+          isInq
+            ? { text: "🛒 تغییر به حالت فروشگاهی", callback_data: "site_mode_set:shop" }
+            : { text: "📋 تغییر به حالت استعلامی", callback_data: "site_mode_set:inquiry" },
+        ],
+        [
+          { text: "💬 ویرایش واتساپ", callback_data: "site_mode_edit:inquiry_whatsapp" },
+          { text: "✈️ ویرایش آیدی تلگرام", callback_data: "site_mode_edit:inquiry_telegram" },
+        ],
+        [
+          { text: "📱 ویرایش موبایل", callback_data: "site_mode_edit:inquiry_phone" },
+          { text: "☎️ ویرایش ثابت", callback_data: "site_mode_edit:inquiry_landline" },
+        ],
+        [
+          {
+            text: current.show_prices_in_inquiry
+              ? "🙈 مخفی کردن قیمت در حالت استعلامی"
+              : "👁 نمایش قیمت در حالت استعلامی",
+            callback_data: "site_mode_toggle_prices",
+          },
+        ],
+        [{ text: "⬅️ برگشت به منوی اصلی", callback_data: "menu" }],
+      ],
+    },
+  });
+}
+
 async function handleMessage(msg: any) {
   const send = (
     chatId: number | string,
@@ -2022,7 +2334,7 @@ async function handleMessage(msg: any) {
   }
 
   if (command === "/product") {
-    const code = args.join(" ").trim();
+    const code = normalizeCode(args.join(" "));
     if (!code) {
       await send(chatId, "فرمت درست: /product CODE");
       return;
@@ -2041,24 +2353,27 @@ async function handleMessage(msg: any) {
       return;
     }
 
+    const variantsPreview = data.variants ? JSON.stringify(data.variants).slice(0, 1200) : "—";
     await send(
       chatId,
-      "محصول: " + data.name + "\n" +
-      "کد: " + data.code + "\n" +
-      "برند: " + (data.brand ?? "-") + "\n" +
-      "دسته: " + (data.category_name ?? "-") + "\n" +
-      "قیمت: " + money(data.price) + "\n" +
-      "قیمت پایه: " + money(data.base_price) + "\n" +
-      "فعال: " + (data.is_active ? "بله" : "خیر") + "\n" +
-      "سایز/تنوع: " + (data.variants ? JSON.stringify(data.variants) : "—"),
+      truncateTelegram(
+        "محصول: " + data.name + "\n" +
+        "کد: " + data.code + "\n" +
+        "برند: " + (data.brand ?? "-") + "\n" +
+        "دسته: " + (data.category_name ?? "-") + "\n" +
+        "قیمت: " + money(data.price) + "\n" +
+        "قیمت پایه: " + money(data.base_price) + "\n" +
+        "فعال: " + (data.is_active ? "بله" : "خیر") + "\n" +
+        "سایز/تنوع: " + variantsPreview
+      ),
       { reply_markup: productActionsMarkup(data.code, Boolean(data.is_active)) }
     );
     return;
   }
 
   if (command === "/price") {
-    const code = args[0] ?? "";
-    const rawPrice = args[1] ?? "";
+    const code = normalizeCode(args[0] ?? "");
+    const rawPrice = normalizePriceText(args.slice(1).join(""));
     const price = Number(rawPrice);
 
     if (!code || !/^\d+$/.test(rawPrice)) {
@@ -2080,6 +2395,10 @@ async function handleMessage(msg: any) {
       return;
     }
 
+    await recordTelegramAudit("telegram_product_price_update", "products", String(data.code), {
+      code: data.code, name: data.name, price: data.price, actor_ref: String(chatId),
+    });
+
     await send(chatId, "✅ قیمت «" + data.name + "» به " + money(data.price) + " تغییر کرد.", {
       reply_markup: productActionsMarkup(data.code, Boolean(data.is_active))
     });
@@ -2088,7 +2407,7 @@ async function handleMessage(msg: any) {
 
   if (command === "/activate" || command === "/deactivate") {
     const active = command === "/activate";
-    const code = args[0] ?? "";
+    const code = normalizeCode(args[0] ?? "");
 
     if (!code) {
       await send(chatId, "فرمت درست: " + command + " CODE");
@@ -2109,9 +2428,47 @@ async function handleMessage(msg: any) {
       return;
     }
 
+    await recordTelegramAudit("telegram_product_status_update", "products", String(data.code), {
+      code: data.code, name: data.name, is_active: data.is_active, actor_ref: String(chatId),
+    });
+
     await send(chatId, "✅ محصول «" + data.name + "» " + (active ? "فعال" : "غیرفعال") + " شد.", {
       reply_markup: productActionsMarkup(data.code, Boolean(data.is_active))
     });
+    return;
+  }
+
+  if (command === "/mode") {
+    const requested = (args[0] || "").toLowerCase();
+    if (requested === "shop" || requested === "inquiry") {
+      const current = await getSiteMode();
+      await saveSiteMode({ ...current, mode: requested }, chatId);
+      await showSiteModeMenu(chatId, requested === "inquiry"
+        ? "✅ سایت روی «حالت استعلامی» قرار گرفت."
+        : "✅ سایت روی «حالت فروشگاهی» قرار گرفت.");
+      return;
+    }
+    const fieldMap: Record<string, "inquiry_phone" | "inquiry_landline" | "inquiry_whatsapp" | "inquiry_telegram"> = {
+      phone: "inquiry_phone",
+      mobile: "inquiry_phone",
+      landline: "inquiry_landline",
+      tel: "inquiry_landline",
+      wa: "inquiry_whatsapp",
+      whatsapp: "inquiry_whatsapp",
+      tg: "inquiry_telegram",
+      telegram: "inquiry_telegram",
+    };
+    const field = fieldMap[requested];
+    if (field && args.length >= 2) {
+      const res = await updateSiteModeField(field, args.slice(1).join(" "), chatId);
+      if (!res.ok) {
+        await send(chatId, "❌ " + res.error);
+        return;
+      }
+      await showSiteModeMenu(chatId, res.message);
+      return;
+    }
+    await showSiteModeMenu(chatId);
     return;
   }
 
@@ -2210,7 +2567,7 @@ Deno.serve(async (req) => {
       } catch (error) {
         console.error("Webhook command error:", error);
         const chatId = update?.message?.chat?.id ?? update?.callback_query?.message?.chat?.id;
-        if (chatId !== undefined && BOT_TOKEN) {
+        if (chatId !== undefined && BOT_TOKEN && isAdmin(chatId)) {
           try {
             await sendText(
               chatId,
@@ -2232,7 +2589,7 @@ Deno.serve(async (req) => {
 
     try {
       const chatId = incomingUpdate?.message?.chat?.id;
-      if (chatId !== undefined && BOT_TOKEN) {
+      if (chatId !== undefined && BOT_TOKEN && isAdmin(chatId)) {
         await sendText(
           chatId,
           "خطای ربات: " + String(error?.message ?? error) +

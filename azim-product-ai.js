@@ -185,6 +185,9 @@
     root.addEventListener('click', e => { if (e.target === root) close(); });
     root.querySelector('#azAiModalClose').onclick = close;
     root.querySelector('#azAiChatForm').onsubmit = e => { e.preventDefault(); send(); };
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && root.classList.contains('show')) close();
+    });
     return root;
   }
 
@@ -215,20 +218,27 @@
   async function requestAI(message='') {
     const endpoint = api();
     if (!endpoint) throw Error('مسیر AI تنظیم نشده است.');
-    const r = await fetch(endpoint, {
-      method:'POST',
-      headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({
-        mode:'product',
-        product_id:current.id,
-        product_code:current.code,
-        variant_label:current.variant,
-        message:String(message || '').trim()
-      })
-    });
-    const data = await r.json().catch(() => ({}));
-    if (!r.ok) throw Error(data.error || 'HTTP ' + r.status);
-    return data;
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 20000) : null;
+    try {
+      const r = await fetch(endpoint, {
+        method:'POST',
+        headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({
+          mode:'product',
+          product_id:current.id,
+          product_code:current.code,
+          variant_label:current.variant,
+          message:String(message || '').trim()
+        }),
+        ...(ctrl ? { signal: ctrl.signal } : {})
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw Error(data.error || 'HTTP ' + r.status);
+      return data;
+    } finally {
+      if (timer) clearTimeout(timer);
+    }
   }
 
   async function open(btn) {

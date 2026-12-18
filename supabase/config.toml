@@ -1,0 +1,29 @@
+# Supabase Edge Function configuration for Azim Abzar.
+# Explicit verify_jwt flags prevent accidental 401 outages on future CLI deploys.
+
+[functions.azim-telegram-admin]
+verify_jwt = false
+
+[functions.catalog-image-migrator]
+verify_jwt = false
+
+[functions.azim-ai-chat]
+verify_jwt = false
+
+[functions.azim-payment-gateway]
+verify_jwt = false
+
+[functions.azim-payment-reconcile]
+verify_jwt = false
+
+[functions.azim-order-notify]
+verify_jwt = false
+
+[functions.azim-consultation-notify]
+verify_jwt = false
+
+[functions.azim-admin-invite]
+verify_jwt = true
+
+[functions.azim-notification-config]
+verify_jwt = true

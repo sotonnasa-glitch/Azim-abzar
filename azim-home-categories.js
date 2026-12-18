@@ -104,6 +104,28 @@
     }
   }
 
+  function safeImageUrl(raw) {
+    const v = String(raw || '').trim();
+    if (!v) return '';
+    if (/^https?:\/\//i.test(v)) return v;
+    if ((v.startsWith('./') || v.startsWith('/')) && !v.startsWith('//')) return v;
+    return '';
+  }
+
+  async function fetchAllProducts() {
+    const pageSize = 1000;
+    const maxPages = 20;
+    const all = [];
+    for (let page = 0; page < maxPages; page++) {
+      const offset = page * pageSize;
+      const chunk = await fetchJson('/rest/v1/products?select=category_name,cat&is_active=eq.true&order=id.asc&limit=' + pageSize + '&offset=' + offset);
+      if (!Array.isArray(chunk) || !chunk.length) break;
+      all.push(...chunk);
+      if (chunk.length < pageSize) break;
+    }
+    return all;
+  }
+
   async function load() {
     const section = makeSection();
     const status = section.querySelector('.az-home-categories-status');
@@ -115,7 +137,7 @@
     try {
       const [categories, products] = await Promise.all([
         fetchJson('/rest/v1/categories?select=name,slug,description,image,sort_order,is_active&is_active=eq.true&order=sort_order.asc&limit=100'),
-        fetchJson('/rest/v1/products?select=category_name,cat&is_active=eq.true&limit=2000')
+        fetchAllProducts()
       ]);
 
       const rows = Array.isArray(categories) ? categories.filter(Boolean) : [];
@@ -146,7 +168,7 @@
         card.href = './products-v4.html?cat=' + encodeURIComponent(String(row.slug || name));
         card.setAttribute('aria-label', 'مشاهده محصولات دسته ' + name);
 
-        const image = String(row.image || '').trim();
+        const image = safeImageUrl(row.image);
         const count = counts.get(normalizeCategory(name)) || 0;
 
         card.innerHTML =

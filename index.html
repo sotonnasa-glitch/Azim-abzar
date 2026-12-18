@@ -1719,8 +1719,10 @@
       html.az-user-scrolling .az-anim-icon-wrap svg,
       html.az-user-scrolling .az-hud-card *,
       html.az-user-scrolling .az-floating-chip *,
+      html.az-user-scrolling .az-ticker-track,
       html.az-user-scrolling .az-ai-fab::before,
-      html.az-user-scrolling .az-ai-fab::after {
+      html.az-user-scrolling .az-ai-fab::after,
+      html.az-user-scrolling nav svg {
         animation-play-state: paused !important;
       }
       html.az-user-scrolling .az-hero-photo-track {
@@ -1734,6 +1736,14 @@
       * {
         -webkit-backdrop-filter: none !important;
         backdrop-filter: none !important;
+      }
+      main > section:not(:first-child),
+      .az-cat-section,
+      .az-gallery-section,
+      .az-trust-section,
+      footer {
+        content-visibility: auto;
+        contain-intrinsic-size: auto 560px;
       }
       .az-hero-photo-overlay {
         background: linear-gradient(to left,
@@ -2429,6 +2439,7 @@
   <script src="./supabase-config.js"></script>
   <script src="./azim-order-tracking-inline.js?v=1" defer></script>
   <script src="./azim-cart.js?v=14"></script>
+  <script src="./azim-site-mode.js?v=5" defer></script>
   <script src="./azim-live-content.js?v=4" defer></script>
   <script src="./azim-home-categories.js?v=1" defer></script>
   <script src="./azim-ai-widget.js?v=5" defer></script>

@@ -98,9 +98,16 @@
     el.hidden = !text;
   }
 
+  async function fetchWithTimeout(url, options = {}, ms = 12000) {
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), ms) : null;
+    try { return await fetch(url, ctrl ? { ...options, signal: ctrl.signal } : options); }
+    finally { if (timer) clearTimeout(timer); }
+  }
+
   async function callRpc(name, payload) {
     const url = (window.AZIM_SUPABASE_URL || '') + '/rest/v1/rpc/' + name;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'POST',
       headers: {
         apikey: window.AZIM_SUPABASE_ANON_KEY,
@@ -201,10 +208,28 @@
 
     root.querySelectorAll('[data-copy]').forEach((button) => {
       button.addEventListener('click', async () => {
-        try {
-          await navigator.clipboard.writeText(button.getAttribute('data-copy') || '');
+        const text = button.getAttribute('data-copy') || '';
+        const markDone = () => {
           button.textContent = 'کپی شد';
           setTimeout(() => { button.textContent = 'کپی'; }, 1200);
+        };
+        try {
+          if (navigator.clipboard && window.isSecureContext) {
+            await navigator.clipboard.writeText(text);
+            markDone();
+            return;
+          }
+        } catch (_) {}
+        try {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          ta.style.position = 'fixed';
+          ta.style.opacity = '0';
+          document.body.appendChild(ta);
+          ta.select();
+          document.execCommand('copy');
+          document.body.removeChild(ta);
+          markDone();
         } catch (_) {}
       });
     });
@@ -236,7 +261,7 @@
   async function retryPayment() {
     try {
       setMessage('در حال اتصال دوباره به درگاه…', 'loading');
-      const res = await fetch((window.AZIM_SUPABASE_URL || '') + '/functions/v1/azim-payment-gateway', {
+      const res = await fetchWithTimeout((window.AZIM_SUPABASE_URL || '') + '/functions/v1/azim-payment-gateway', {
         method: 'POST',
         headers: {
           apikey: window.AZIM_SUPABASE_ANON_KEY,
@@ -247,6 +272,12 @@
       });
       const body = await res.json().catch(() => ({}));
       if (!res.ok || !body?.ok) throw new Error(body?.error || 'شروع دوباره پرداخت ناموفق بود.');
+      let safeUrl = '';
+      try {
+        const u = new URL(String(body.redirect_url || ''));
+        if (u.protocol === 'https:') safeUrl = u.href;
+      } catch (_) {}
+      if (!safeUrl) throw new Error('آدرس درگاه پرداخت معتبر نیست.');
       try {
         localStorage.setItem('azim_pending_payment', JSON.stringify({
           order_code: currentCode,
@@ -254,7 +285,7 @@
           status: 'pending'
         }));
       } catch (_) {}
-      window.location.href = body.redirect_url;
+      window.location.href = safeUrl;
     } catch (error) {
       setMessage(error?.message || 'شروع دوباره پرداخت ناموفق بود.', 'error');
     }

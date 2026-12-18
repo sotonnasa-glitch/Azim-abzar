@@ -219,23 +219,35 @@
     let isVisible = true;
     let isScrolling = false;
     let scrollResumeTimer = 0;
+    let time = 0;
+    let rafId = 0;
+    let pausedByScroll = false;
+
+    function scheduleNext() {
+      if (rafId || !isVisible || pausedByScroll) return;
+      rafId = requestAnimationFrame(draw);
+    }
+
     document.addEventListener('visibilitychange', () => {
       isVisible = !document.hidden;
+      if (isVisible) scheduleNext();
     });
 
-    // Touch scrolling gets priority over ambient animation.
+    // Touch/wheel scrolling gets priority over ambient animation without spinning empty rAF loops.
     window.addEventListener('scroll', () => {
       isScrolling = true;
+      pausedByScroll = true;
       clearTimeout(scrollResumeTimer);
-      scrollResumeTimer = window.setTimeout(() => { isScrolling = false; }, 120);
+      scrollResumeTimer = window.setTimeout(() => {
+        isScrolling = false;
+        pausedByScroll = false;
+        scheduleNext();
+      }, 150);
     }, { passive: true });
 
-    let time = 0;
     function draw() {
-      if (!isVisible || isScrolling) {
-        requestAnimationFrame(draw);
-        return;
-      }
+      rafId = 0;
+      if (!isVisible || isScrolling) return;
       ctx.clearRect(0, 0, width, height);
       time += 0.02;
 
@@ -279,9 +291,9 @@
         ctx.fill();
       }
 
-      requestAnimationFrame(draw);
+      scheduleNext();
     }
-    requestAnimationFrame(draw);
+    scheduleNext();
   }
 
   // 2. Mount Mechanical Stage in Hero
@@ -510,7 +522,7 @@
   }
 
   function setupScrollState() {
-    const isMobile = window.matchMedia('(max-width: 768px)').matches ||
+    const isMobile = window.matchMedia('(max-width: 960px)').matches ||
       window.matchMedia('(pointer: coarse)').matches;
     if (!isMobile) return;
 

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import io
 import json
+import os
 import time
 import urllib.error
 import urllib.request
@@ -10,12 +11,18 @@ from pathlib import Path
 
 from PIL import Image, ImageFilter, ImageOps
 
-SOURCE_COMMIT = "a873c04bcd2a170c9dd35cc3239bcfb5c171e2d9"
+SOURCE_REPO = os.environ.get("AZIM_GITHUB_REPO", "").strip()
+SOURCE_COMMIT = os.environ.get("AZIM_SOURCE_COMMIT", "a873c04bcd2a170c9dd35cc3239bcfb5c171e2d9").strip()
+if not SOURCE_REPO:
+    raise RuntimeError("Set AZIM_GITHUB_REPO (owner/repo) before running this script.")
 SOURCE_TEMPLATE = (
-    "https://raw.githubusercontent.com/sotonnasa-glitch/Azim-abzar/"
+    f"https://raw.githubusercontent.com/{SOURCE_REPO}/"
     f"{SOURCE_COMMIT}/catalog_site_mapping_908/images/{{id}}.jpg"
 )
-UPLOAD_URL = "https://lzkrwtnylkordkwkdyzp.supabase.co/functions/v1/catalog-image-migrator?action=upload"
+UPLOAD_URL = os.environ.get(
+    "AZIM_IMAGE_UPLOAD_URL",
+    "https://lzkrwtnylkordkwkdyzp.supabase.co/functions/v1/catalog-image-migrator?action=upload",
+)
 OUT_DIR = Path("/tmp/azim-image-enhancement-work")
 WORKERS = 4
 EXPECTED_EXISTING_IMAGES = 880

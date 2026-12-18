@@ -1484,19 +1484,44 @@
     @keyframes azCartTrail { 0%,100% { stroke-dashoffset: 0; opacity: .9; } 45% { stroke-dashoffset: -28; opacity: 1; } 70% { stroke-dashoffset: -8; opacity: .9; } }
     @keyframes azCartHover { 0% { transform: rotate(0) scale(1); } 35% { transform: rotate(-9deg) scale(1.08); } 70% { transform: rotate(7deg) scale(1.08); } 100% { transform: rotate(0) scale(1); } }
 
-    /* Mobile performance: keep the visual effects and animations alive.
-       Only remove expensive blur layers on small screens. */
-    @media (max-width: 768px) {
-      header {
-        backdrop-filter: none !important;
-        -webkit-backdrop-filter: none !important;
-        background: rgba(8, 11, 9, 0.98);
-      }
+    /* Scroll performance: isolate offscreen catalog cards and stop per-card infinite SVG loops. */
+    .grid .card {
+      content-visibility: auto;
+      contain-intrinsic-size: auto 460px;
+      contain: layout style paint;
+    }
+    .grid .card .az-cart-svg,
+    .grid .card .az-cart-svg .az-cart-track,
+    .grid .card .az-inq-card-icon {
+      animation: none !important;
+    }
+    .grid .card .az-cart-add-link:hover .az-cart-svg,
+    .grid .card .az-cart-add-link:hover .az-inq-card-icon {
+      animation: azCartHover .55s ease-in-out both !important;
+    }
+    .grid .card .az-cart-svg .az-cart-track {
+      stroke-dasharray: none;
+    }
+
+    /* Mobile & tablet performance: keep colors/contrast while removing expensive backdrop blur sampling. */
+    @media (max-width: 960px) {
+      header,
+      .topbar,
+      .filters,
+      .pagination,
       .photo-overlay-btn,
       .badge-code,
-      .badge-variant {
+      .badge-variant,
+      .modal,
+      .modal-bg {
         backdrop-filter: none !important;
         -webkit-backdrop-filter: none !important;
+      }
+      header {
+        background: rgba(8, 11, 9, 0.98);
+      }
+      html {
+        scroll-behavior: auto !important;
       }
     }
 
@@ -2270,7 +2295,7 @@
 
           <!-- Actions -->
           <div class="modal-actions">
-            <a href="cart" class="modal-order-btn" id="modalCartBtn" style="background:rgba(46,213,115,.08);color:#7ce7a2;border-color:rgba(46,213,115,.3)"><span class="az-cart-icon" aria-hidden="true"><svg class="az-cart-svg" viewBox="0 0 32 32" fill="none"><path class="az-cart-track" d="M5 7h3l2.6 13.1a2.4 2.4 0 0 0 2.35 1.95h10.2a2.4 2.4 0 0 0 2.3-1.7L28 12H9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 25.5h.01M24 25.5h.01" stroke="currentColor" stroke-width="3.8" stroke-linecap="round"/></svg></span>افزودن به سبد</a>
+            <a href="cart.html" class="modal-order-btn" id="modalCartBtn" style="background:rgba(46,213,115,.08);color:#7ce7a2;border-color:rgba(46,213,115,.3)"><span class="az-cart-icon" aria-hidden="true"><svg class="az-cart-svg" viewBox="0 0 32 32" fill="none"><path class="az-cart-track" d="M5 7h3l2.6 13.1a2.4 2.4 0 0 0 2.35 1.95h10.2a2.4 2.4 0 0 0 2.3-1.7L28 12H9" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/><path d="M12 25.5h.01M24 25.5h.01" stroke="currentColor" stroke-width="3.8" stroke-linecap="round"/></svg></span>افزودن به سبد</a>
             <a href="cart.html" class="modal-order-btn" id="modalOrderBtn">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
                 <path d="M16 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path>
@@ -2700,6 +2725,8 @@
           break;
       }
 
+      const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+      const timer = ctrl ? setTimeout(() => ctrl.abort(), 12000) : null;
       try {
         const r = await fetch(base + '?' + params.toString(), {
           headers: {
@@ -2707,7 +2734,8 @@
             Authorization: 'Bearer ' + window.AZIM_SUPABASE_ANON_KEY,
             Prefer: 'count=exact'
           },
-          cache: 'no-store'
+          cache: 'no-store',
+          ...(ctrl ? { signal: ctrl.signal } : {})
         });
 
         if (!r.ok) return { rows: [], total: 0, ok: false };
@@ -2726,6 +2754,8 @@
         };
       } catch (_) {
         return { rows: [], total: 0, ok: false };
+      } finally {
+        if (timer) clearTimeout(timer);
       }
     }
 
@@ -2859,7 +2889,7 @@
             <span class="badge-code">کد: ${esc(x.id)}</span>
             ${discountBadge}
             ${variantBadge}
-            <img src="${esc(x.image)}" alt="${esc(x.name)}" loading="lazy" onerror="catalogImageFallback(this,'${esc(x.id)}')">
+            <img src="${esc(x.image)}" alt="${esc(x.name)}" loading="lazy" decoding="async" onerror="catalogImageFallback(this,'${esc(x.id)}')">
             <div class="photo-overlay-btn">
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M15 3h6v6M9 21H3v-6M21 3l-7 7M3 21l7-7"/></svg>
               <span>صفحه بزرگ‌تر و مشخصات</span>
@@ -2966,7 +2996,7 @@
         clearTimeout(t._timer);
         t._timer = setTimeout(() => { t.hidden = true; }, 3200);
       }catch(_){
-        try{ window.alert(message); }catch(__){}
+        console.warn('Catalog cart error:', message);
       }
     }
 
@@ -3055,6 +3085,38 @@
     }
 
     function bindDirectCartLinks() {
+      const buildModalInquiryItem = () => {
+        const d = getData(activeModalItem.id);
+        const v = d.vs?.[activeModalVariantIndex];
+        const base = v ? Number(v[1] || 0) : Number(d.base || 0);
+        const net = discountedPrice(base, d.discount);
+        return {
+          product_id: activeModalItem.product_id || '',
+          code: activeModalItem.id,
+          name: activeModalItem.name,
+          img: activeModalItem.image,
+          variant_label: v?.[0] || '',
+          price: net > 0 ? net : 0
+        };
+      };
+
+      const buildCardInquiryItem = (id, variantIndex) => {
+        const item = all.find(x => x.id === id);
+        if (!item) return null;
+        const d = getData(id);
+        const v = d.vs?.[variantIndex];
+        const base = v ? Number(v[1] || 0) : Number(d.base || 0);
+        const net = discountedPrice(base, d.discount);
+        return {
+          product_id: item.product_id || '',
+          code: item.id,
+          name: item.name,
+          img: item.image,
+          variant_label: v?.[0] || '',
+          price: net > 0 ? net : 0
+        };
+      };
+
       document.addEventListener('click', async (event) => {
         const link = event.target.closest?.('[data-cart-add-link]');
         if (!link) return;
@@ -3064,16 +3126,22 @@
         }
         event.preventDefault();
 
-        if (!window.AZIM_CART || typeof window.AZIM_CART.add !== 'function') {
-          showCatalogCartError('سبد سفارش بارگذاری نشد؛ صفحه را یک‌بار تازه‌سازی کن و دوباره تلاش کن.');
-          return;
-        }
-
         const id = String(link.getAttribute('data-cart-add-link') || '');
         if (!id) return;
 
         const select = document.querySelector('select[data-id="' + CSS.escape(id) + '"]');
         const variantIndex = Number(select?.value || 0);
+
+        if (window.AZIM_SITE_MODE?.isInquiry?.()) {
+          const inqItem = buildCardInquiryItem(id, variantIndex);
+          if (inqItem) window.AZIM_SITE_MODE.openInquiryModal(inqItem);
+          return;
+        }
+
+        if (!window.AZIM_CART || typeof window.AZIM_CART.add !== 'function') {
+          showCatalogCartError('سبد سفارش بارگذاری نشد؛ صفحه را یک‌بار تازه‌سازی کن و دوباره تلاش کن.');
+          return;
+        }
 
         link.setAttribute('aria-busy','true');
         const old = link.innerHTML;
@@ -3095,6 +3163,10 @@
       const openModalToCart = async (event) => {
         event.preventDefault();
         if (!activeModalItem) return;
+        if (window.AZIM_SITE_MODE?.isInquiry?.()) {
+          window.AZIM_SITE_MODE.openInquiryModal(buildModalInquiryItem());
+          return;
+        }
         const targetHref = event.currentTarget?.href || cartHref(
           activeModalItem,
           getData(activeModalItem.id).vs?.[activeModalVariantIndex]?.[0] || ''
@@ -3104,7 +3176,11 @@
       };
 
       modalCart?.addEventListener('click', openModalToCart);
-      modalOrder?.addEventListener('click', openModalToCart);
+      modalOrder?.addEventListener('click', (event) => {
+        if (!activeModalItem || !window.AZIM_SITE_MODE?.isInquiry?.()) return;
+        event.preventDefault();
+        window.location.href = window.AZIM_SITE_MODE.buildInquiryUrl(buildModalInquiryItem());
+      });
     }
 
     // Modal Operations (صفحه بزرگ‌تر جزئیات)
@@ -3151,23 +3227,24 @@
       const varList = document.getElementById('modalVariantsList');      const priceEl = document.getElementById('modalPrice');
       const orderBtn = document.getElementById('modalOrderBtn');
       const cartBtn = document.getElementById('modalCartBtn');
-      if (cartBtn) cartBtn.href = cartHref(item, vs?.[0]?.[0] || '');
-      if (orderBtn) orderBtn.href = cartHref(item, vs?.[0]?.[0] || '');
+      const activeVar = (vs && vs.length > 0) ? vs[activeModalVariantIndex] : null;
+      if (cartBtn) cartBtn.href = cartHref(item, activeVar?.[0] || '');
+      if (orderBtn) orderBtn.href = cartHref(item, activeVar?.[0] || '');
 
       if (vs && vs.length > 0) {
         varWrap.style.display = 'block';
         varList.innerHTML = vs.map((v, i) => `
-          <div class="modal-variant-row ${i === 0 ? 'selected' : ''}" onclick="selectModalVariant(${i})">
+          <div class="modal-variant-row ${i === activeModalVariantIndex ? 'selected' : ''}" onclick="selectModalVariant(${i})">
             <span><strong>${esc(v[0])}</strong></span>
             <span>${v[1] != null && v[1] > 0 ? (discountedPrice(v[1], d.discount) < Number(v[1]) ? '<del class="price-old">' + fmt(v[1]) + '</del> ' + fmt(discountedPrice(v[1], d.discount)) + ' تومان' : fmt(v[1]) + ' تومان') : 'قیمت در لیست درج نشده'}</span>
           </div>
         `).join('');
 
-        const pVal = vs[0][1];
+        const pVal = activeVar[1];
         const net = discountedPrice(pVal, d.discount);
         priceEl.innerHTML = priceHtml(net, pVal);
         if (orderBtn) {
-          orderBtn.href = `contact.html?product=${encodeURIComponent(item.name)}&code=${encodeURIComponent(item.id)}&size=${encodeURIComponent(vs[0][0])}`;
+          orderBtn.href = `contact.html?product=${encodeURIComponent(item.name)}&code=${encodeURIComponent(item.id)}&size=${encodeURIComponent(activeVar[0])}`;
         }
       } else {
         varWrap.style.display = 'none';
@@ -3184,9 +3261,9 @@
         modalAiBtn.dataset.aiProductId = item.product_id || '';
         modalAiBtn.dataset.aiProductCode = item.id;
         modalAiBtn.dataset.aiBaseName = item.name;
-        modalAiBtn.dataset.aiVariant = (vs && vs.length > 0) ? vs[0][0] : '';
+        modalAiBtn.dataset.aiVariant = activeVar ? activeVar[0] : '';
         const labelSpan = modalAiBtn.querySelector('.az-ai-label span');
-        if (labelSpan) labelSpan.textContent = item.name + (vs && vs.length > 0 ? ' (' + vs[0][0] + ')' : '');
+        if (labelSpan) labelSpan.textContent = item.name + (activeVar ? ' (' + activeVar[0] + ')' : '');
       }
 
       const modal = document.getElementById('quickModal');
@@ -3211,7 +3288,16 @@
       document.getElementById('modalPrice').innerHTML = priceHtml(net, v[1]);
       const orderBtn = document.getElementById('modalOrderBtn');
       const cartBtn = document.getElementById('modalCartBtn');
-      if (orderBtn) orderBtn.href = cartHref(activeModalItem, v[0]);
+      if (orderBtn) {
+        orderBtn.href = window.AZIM_SITE_MODE?.isInquiry?.()
+          ? window.AZIM_SITE_MODE.buildInquiryUrl({
+              product_id: activeModalItem.product_id || '',
+              code: activeModalItem.id,
+              name: activeModalItem.name,
+              variant_label: v[0]
+            })
+          : cartHref(activeModalItem, v[0]);
+      }
       if (cartBtn) cartBtn.href = cartHref(activeModalItem, v[0]);
       const modalAiBtn = document.getElementById('modalProductAiBtn');
       if (modalAiBtn && activeModalItem) {
@@ -3504,6 +3590,7 @@
       }
 
       paintPagination(catalogTotal);
+      window.AZIM_SITE_MODE?.apply?.();
     }
 
     function resetFilters() {
@@ -3704,6 +3791,7 @@
       document.getElementById('status').innerHTML = `<span style="color:#ff6b6b">خطا در بارگذاری کاتالوگ: ${esc(e.message)}</span>`;
     });
   </script>
+  <script src="./azim-site-mode.js?v=5" defer></script>
   <script src="./azim-product-ai.js?v=10" defer></script>
   <script src="./azim-live-content.js?v=4" defer></script>
   <script src="./azim-ai-widget.js?v=5" defer></script>

@@ -206,9 +206,10 @@
       const result=await edge("save",readPayload());
       latest.settings=result.settings;
       latest.configured=result.configured;
-      status.textContent="✅ تنظیمات اعلان ذخیره شد.";
-      toast("تنظیمات پیامک و ایمیل ذخیره شد.");
       render();
+      const nextStatus=$("notifyStatus");
+      if(nextStatus) nextStatus.textContent="✅ تنظیمات اعلان ذخیره شد.";
+      toast("تنظیمات پیامک و ایمیل ذخیره شد.");
     }catch(e){status.textContent="❌ "+(e.message||e);toast("ذخیره تنظیمات اعلان ناموفق بود.");}
     finally{btn.disabled=false;}
   }
@@ -288,7 +289,24 @@
     await load();
   }
 
-  const bootTimer=setInterval(reconcile,1200);
-  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",reconcile,{once:true});else reconcile();
-  window.addEventListener("beforeunload",()=>clearInterval(bootTimer));
+  let authBound=false;
+  let bootTimer=null;
+  async function initAuthListener(){
+    if(authBound)return;
+    try{
+      const db=await ensureClient();
+      if(db?.auth?.onAuthStateChange){
+        authBound=true;
+        db.auth.onAuthStateChange(()=>{reconcile();});
+      }
+    }catch{}
+  }
+  async function boot(){
+    await initAuthListener();
+    await reconcile();
+    if(lastBoot && authBound && bootTimer){clearInterval(bootTimer);bootTimer=null;}
+  }
+  bootTimer=setInterval(boot,15000);
+  if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",boot,{once:true});else boot();
+  window.addEventListener("beforeunload",()=>{if(bootTimer)clearInterval(bootTimer);});
 })();

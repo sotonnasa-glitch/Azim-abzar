@@ -37,18 +37,33 @@
     if (el && value != null && String(value).trim() !== '') el.setAttribute(attr, String(value));
   }
 
+  function safeHttpUrl(raw) {
+    try {
+      const u = new URL(String(raw || '').trim());
+      return (u.protocol === 'https:' || u.protocol === 'http:') ? u.href : '';
+    } catch (_) { return ''; }
+  }
+
+  function primaryPhoneDigits(raw) {
+    const first = String(raw ?? '').split(/[|,،\n]/)[0] || '';
+    return latinDigits(first).replace(/[^\d+]/g, '');
+  }
+
   async function loadContent() {
     if (!window.AZIM_SUPABASE_URL || !window.AZIM_SUPABASE_ANON_KEY) return {};
+    const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+    const timer = ctrl ? setTimeout(() => ctrl.abort(), 8000) : null;
     try {
       const url = window.AZIM_SUPABASE_URL + '/rest/v1/site_content?select=section_key,payload,is_active&is_active=eq.true&limit=50';
       const r = await fetch(url, { headers: {
         apikey: window.AZIM_SUPABASE_ANON_KEY,
         Authorization: 'Bearer ' + window.AZIM_SUPABASE_ANON_KEY
-      }, cache: 'no-store' });
+      }, cache: 'no-store', ...(ctrl ? { signal: ctrl.signal } : {}) });
       if (!r.ok) return {};
       const rows = await r.json();
       return Object.fromEntries((rows || []).map(x => [x.section_key, x.payload || {}]));
     } catch (_) { return {}; }
+    finally { if (timer) clearTimeout(timer); }
   }
 
   function applyHomeLegacy(c) {
@@ -253,11 +268,11 @@
 
     const phone=p.phone||{};
     const pc=document.querySelector('#card-channel-phone');
-    if(pc){setText(pc.querySelector('.channel-title'),phone.title);setText(pc.querySelector('.channel-pill'),phone.pill);setText(pc.querySelector('.channel-value'),phone.value);setText(pc.querySelector('.channel-sub'),phone.sub);setText(pc.querySelector('button[onclick*="copyValue"] span'),phone.copy);setText(pc.querySelector('a.channel-action-btn span'),phone.call);if(phone.value){const digits=latinDigits(phone.value).replace(/[^\d+]/g,'');pc.querySelectorAll('a[href^="tel:"]').forEach(a=>a.setAttribute('href','tel:'+(digits.startsWith('+')?digits:(digits.replace(/^0+/,'')?'+98'+digits.replace(/^0+/,''):digits))));const b=pc.querySelector('button[onclick*="copyValue"]');if(b)b.setAttribute('onclick','copyValue('+JSON.stringify(latinDigits(phone.value).replace(/[^\d+]/g,''))+', '+JSON.stringify('شماره تماس فروشگاه کپی شد')+')');}}
+    if(pc){setText(pc.querySelector('.channel-title'),phone.title);setText(pc.querySelector('.channel-pill'),phone.pill);setText(pc.querySelector('.channel-value'),phone.value);setText(pc.querySelector('.channel-sub'),phone.sub);setText(pc.querySelector('button[onclick*="copyValue"] span'),phone.copy);setText(pc.querySelector('a.channel-action-btn span'),phone.call);if(phone.value){const digits=primaryPhoneDigits(phone.value);if(digits){const telHref='tel:'+(digits.startsWith('+')?digits:(digits.replace(/^0+/,'')?'+98'+digits.replace(/^0+/,''):digits));pc.querySelectorAll('a[href^="tel:"]').forEach(a=>a.setAttribute('href',telHref));const b=pc.querySelector('button[onclick*="copyValue"]');if(b)b.onclick=()=>{if(typeof window.copyValue==='function')window.copyValue(digits,'شماره تماس فروشگاه کپی شد');};}}}
     const support=p.support||{};
     const sc=document.querySelector('#card-channel-support');
     if(sc){setText(sc.querySelector('.channel-title'),support.title);setText(sc.querySelector('.channel-pill'),support.pill);setText(sc.querySelector('.channel-value'),support.value);setText(sc.querySelector('.channel-sub'),support.sub);setText(sc.querySelector('.channel-actions span'),support.button);}
-    const email=p.email||fallback.contact_page||{};
+    const email=p.email||{};
     const ec=document.querySelector('#card-channel-email');
     if(ec){
       setText(ec.querySelector('.channel-title'),email.title);
@@ -266,7 +281,7 @@
       setText(ec.querySelector('.channel-sub'),email.sub);
       setText(ec.querySelector('button[onclick*="copyValue"] span'),email.copy);
       setText(ec.querySelector('a.channel-action-btn span'),email.send);
-      if(email.value){setAttr(ec.querySelector('a[href^="mailto:"]'),'href','mailto:'+email.value);const b=ec.querySelector('button[onclick*="copyValue"]');if(b)b.setAttribute('onclick',"copyValue("+JSON.stringify(String(email.value))+", "+JSON.stringify("ایمیل فروشگاه کپی شد")+")");}
+      if(email.value){const emailStr=String(email.value).trim();setAttr(ec.querySelector('a[href^="mailto:"]'),'href','mailto:'+emailStr);const b=ec.querySelector('button[onclick*="copyValue"]');if(b)b.onclick=()=>{if(typeof window.copyValue==='function')window.copyValue(emailStr,'ایمیل فروشگاه کپی شد');};}
       document.querySelectorAll('[data-contact-email]').forEach(el=>setText(el,email.value));
     }
     const address=p.address||{};
@@ -276,12 +291,14 @@
       setText(ac.querySelector('.channel-pill'),address.pill);
       setText(ac.querySelector('.channel-value'),address.value);
       setText(ac.querySelector('.channel-sub'),address.sub);
-      setText(ac.querySelector('.channel-actions .location-primary span'),address.neshan_url ? 'مسیریابی با نشان' : address.button);
-      setText(ac.querySelector('.channel-actions .location-secondary span'),address.balad_url ? 'مسیریابی با بلد' : 'بلد');
+      const neshanUrl=safeHttpUrl(address.neshan_url);
+      const baladUrl=safeHttpUrl(address.balad_url);
+      setText(ac.querySelector('.channel-actions .location-primary span'),neshanUrl ? 'مسیریابی با نشان' : address.button);
+      setText(ac.querySelector('.channel-actions .location-secondary span'),baladUrl ? 'مسیریابی با بلد' : 'بلد');
       const n=ac.querySelector('.location-primary'); const bl=ac.querySelector('.location-secondary');
-      if(n && address.neshan_url) n.href=address.neshan_url;
-      if(bl && address.balad_url) bl.href=address.balad_url;
-      if(bl && !address.balad_url) bl.style.display='none';
+      if(n && neshanUrl) n.href=neshanUrl;
+      if(bl && baladUrl) bl.href=baladUrl;
+      if(bl && !baladUrl) bl.style.display='none';
     }
     
     const hours=p.hours||{};
@@ -292,7 +309,7 @@
     const fh=document.querySelector('#contactForm')?.closest('.panel')?.querySelector('.panel-head');
     if(fh){setText(fh.querySelector('.panel-head-title > span'),form.title);setText(fh.querySelector('p'),form.description);}
     setText(document.querySelector('.quick-chips-label'),form.topicsLabel);
-    document.querySelectorAll('.quick-chips .chip-btn').forEach((b,i)=>{if(form.topics?.[i]){setText(b,form.topics[i]);b.setAttribute('onclick','fillTopic('+JSON.stringify(form.topics[i])+')');}});
+    document.querySelectorAll('.quick-chips .chip-btn').forEach((b,i)=>{if(form.topics?.[i]){const topic=String(form.topics[i]);setText(b,topic);b.onclick=()=>{if(typeof window.fillTopic==='function')window.fillTopic(topic);};}});
     const labelMap=[['#frm-fullname',form.fullnameLabel],['#frm-mobile',form.mobileLabel],['#frm-subject',form.subjectLabel],['#frm-business',form.businessLabel],['#frm-details',form.detailsLabel]];
     labelMap.forEach(([id,v])=>{const el=document.querySelector('label[for="'+id.slice(1)+'"]');if(el) setText(el,v);});
     setAttr(document.querySelector('#frm-fullname'),'placeholder',form.fullnamePlaceholder);
@@ -322,9 +339,11 @@
       setText(br.querySelector('.location-primary span'),bottom.map || 'مسیریابی با نشان');
       const n=br.querySelector('.location-primary');
       const bl=br.querySelector('.location-secondary');
-      if(n && address.neshan_url) n.href=address.neshan_url;
-      if(bl && address.balad_url) bl.href=address.balad_url;
-      if(bl && !address.balad_url) bl.style.display='none';
+      const neshanUrl=safeHttpUrl(address.neshan_url);
+      const baladUrl=safeHttpUrl(address.balad_url);
+      if(n && neshanUrl) n.href=neshanUrl;
+      if(bl && baladUrl) bl.href=baladUrl;
+      if(bl && !baladUrl) bl.style.display='none';
     }
     const ft=p.footer||{};
     const f=document.querySelector('.footer');
@@ -378,7 +397,7 @@
         const a = span?.querySelector('a');
         if (a) {
           a.textContent = String(f.phone);
-          const digits = String(f.phone).replace(/[^0-9+]/g,'');
+          const digits = primaryPhoneDigits(f.phone);
           if (digits) a.href = 'tel:' + digits;
           span.childNodes.forEach(n => { if (n.nodeType === 3 && n.textContent.includes('مشاوره و استعلام تلفنی:')) n.textContent = 'مشاوره و استعلام تلفنی: '; });
         } else if (span) {

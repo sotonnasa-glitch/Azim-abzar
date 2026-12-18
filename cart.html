@@ -1068,8 +1068,8 @@ main{position:relative;padding:20px 0 64px}
           if(!item.name || item.name==='محصول') item.name=String(p.name||item.name);
           if(!item.img) item.img=String(p.image||'');
         }
+        try{ localStorage.setItem('azim_abzar_cart_v2',JSON.stringify(items)); }catch(_){}
         C.refresh();
-        try{ localStorage.setItem('azim_abzar_cart_v2',JSON.stringify(C.raw.items)); }catch(_){}
       }catch(_){}
     }
 
@@ -1228,6 +1228,7 @@ main{position:relative;padding:20px 0 64px}
     $('mobile').addEventListener('change',()=>{if($('couponInput').value.trim()) applyCoupon();});
 
     $('startCheckoutBtn').onclick=()=>{
+      if(window.AZIM_SITE_MODE?.isInquiry?.()){syncCartInquiryMode();return;}
       $('checkoutBox').hidden=false;
       $('checkoutBox').scrollIntoView({behavior:'smooth',block:'nearest'});
       $('fullName').focus();
@@ -1235,6 +1236,7 @@ main{position:relative;padding:20px 0 64px}
 
     $('checkoutForm').onsubmit=async e=>{
       e.preventDefault();
+      if(window.AZIM_SITE_MODE?.isInquiry?.()){syncCartInquiryMode();return;}
       if(onlineRecovery?.order_code){
         renderOnlineRecovery();
         return;
@@ -1285,20 +1287,21 @@ main{position:relative;padding:20px 0 64px}
           body:JSON.stringify({
             p_mode:'submit',
             p_full_name:$('fullName').value.trim(),
-            p_mobile:$('mobile').value.trim(),
+            p_mobile:$('mobile').value.trim().replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))),
             p_email:$('email').value.trim()||null,
             p_address:$('address').value.trim()||null,
             p_city:$('city').value.trim()||null,
-            p_discount_code:$('couponInput').value.trim().toUpperCase().replace(/\s+/g,'')||null,
+            p_discount_code:$('couponInput').value.trim().replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).toUpperCase().replace(/\s+/g,'')||null,
             p_items:freshItems.map(x=>({product_id:x.product_id,variant_label:x.variant_label||null,quantity:x.qty})),
             p_payment_method:selectedPayment,
             p_terms_accepted:$('termsAccepted')?.checked===true
           })
-        }).then(async r=>{const d=await r.json();if(!r.ok)throw new Error(d?.message||d?.hint||'ثبت سفارش ناموفق بود.');return d;});
+        }).then(async r=>{const d=await r.json().catch(()=>({}));if(!r.ok)throw new Error(d?.message||d?.hint||'ثبت سفارش ناموفق بود.');return d;});
         if(selectedPayment==='online'){
+          const normalizedMobile=$('mobile').value.trim().replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d)));
           saveOnlineRecovery({
             order_code:data.order_code||'',
-            mobile:$('mobile').value.trim(),
+            mobile:normalizedMobile,
             total:Number(data.total||0),
             created_at:new Date().toISOString(),
             status:'starting'
@@ -1312,12 +1315,17 @@ main{position:relative;padding:20px 0 64px}
             body:JSON.stringify({
               action:'start',
               order_code:data.order_code||'',
-              mobile:$('mobile').value.trim()
+              mobile:normalizedMobile
             })
           });
           const payData=await payResp.json().catch(()=>({}));
           if(!payResp.ok || !payData?.ok || !payData?.redirect_url){
             throw new Error(payData?.error||'شروع پرداخت آنلاین انجام نشد.');
+          }
+          let safeRedirect='';
+          try{const u=new URL(String(payData.redirect_url));if(u.protocol==='https:')safeRedirect=u.href;}catch(_){}
+          if(!safeRedirect){
+            throw new Error('آدرس درگاه پرداخت معتبر نیست.');
           }
           try{
             localStorage.setItem('azim_pending_payment',JSON.stringify({
@@ -1328,14 +1336,14 @@ main{position:relative;padding:20px 0 64px}
           }catch(_){}
           saveOnlineRecovery({
             order_code:data.order_code||'',
-            mobile:$('mobile').value.trim(),
+            mobile:normalizedMobile,
             total:Number(data.total||0),
             created_at:new Date().toISOString(),
             status:'pending'
           });
           C.clear();
           coupon=null;
-          window.location.href=payData.redirect_url;
+          window.location.href=safeRedirect;
           return;
         }
 
@@ -1383,11 +1391,25 @@ main{position:relative;padding:20px 0 64px}
         const copyBtn=$('copyCodeBtn');
         if(copyBtn){
           copyBtn.onclick=()=>{
-            navigator.clipboard.writeText(data.order_code||'').then(()=>{
+            const codeVal=data.order_code||'';
+            const markCopied=()=>{
               const lbl=$('copyTextLabel');
               if(lbl){ lbl.textContent='کپی شد! ✓'; lbl.style.color='#3fe084'; }
               setTimeout(()=>{ if(lbl){ lbl.textContent='کپی کد پیگیری'; lbl.style.color=''; } },2500);
-            }).catch(()=>{});
+            };
+            const fallbackCopy=()=>{
+              try{
+                const ta=document.createElement('textarea');
+                ta.value=codeVal;ta.style.position='fixed';ta.style.opacity='0';
+                document.body.appendChild(ta);ta.select();document.execCommand('copy');
+                document.body.removeChild(ta);markCopied();
+              }catch(_){}
+            };
+            if(navigator.clipboard && window.isSecureContext){
+              navigator.clipboard.writeText(codeVal).then(markCopied).catch(fallbackCopy);
+            }else{
+              fallbackCopy();
+            }
           };
         }
 
@@ -1472,9 +1494,14 @@ main{position:relative;padding:20px 0 64px}
       e.stopPropagation();
     }
     const ref = document.referrer;
-    if (ref && ref.indexOf(window.location.host) !== -1 && ref.indexOf('cart.html') === -1) {
-      window.location.href = ref;
-      return false;
+    if (ref) {
+      try {
+        const refUrl = new URL(ref);
+        if (refUrl.host === window.location.host && !refUrl.pathname.endsWith('/cart.html')) {
+          window.location.href = refUrl.href;
+          return false;
+        }
+      } catch (_) {}
     }
     if (window.history && window.history.length > 1) {
       const cur = window.location.href;
@@ -1490,8 +1517,59 @@ main{position:relative;padding:20px 0 64px}
     return false;
   }
   window.handleSmartBack = handleSmartBack;
+
+  function syncCartInquiryMode(){
+    const ws=document.getElementById('cartWorkspace');
+    if(!ws) return;
+    const isInq=Boolean(window.AZIM_SITE_MODE?.isInquiry?.());
+    let notice=document.getElementById('inquiryModeCartNotice');
+    if(!isInq){
+      if(notice) notice.hidden=true;
+      const startBtn=document.getElementById('startCheckoutBtn');
+      const couponBox=ws.querySelector('.coupon');
+      if(startBtn) startBtn.style.display='';
+      if(couponBox) couponBox.style.display='';
+      return;
+    }
+    const checkoutBox=document.getElementById('checkoutBox');
+    const startBtn=document.getElementById('startCheckoutBtn');
+    const couponBox=ws.querySelector('.coupon');
+    if(checkoutBox) checkoutBox.hidden=true;
+    if(startBtn) startBtn.style.display='none';
+    if(couponBox) couponBox.style.display='none';
+
+    const mode=window.AZIM_SITE_MODE.get?.()||{};
+    const phoneRaw=String(mode.inquiry_phone||'09122394597').replace(/[^\d+]/g,'');
+    const items=(window.AZIM_CART?.items?.()||[]);
+    const contactUrl=new URL('contact.html',window.location.href);
+    if(items.length){
+      contactUrl.searchParams.set('product','لیست اقلام منتخب ('+items.length+' مورد)');
+      contactUrl.searchParams.set('code',items.slice(0,5).map(x=>x.code||'').filter(Boolean).join(', '));
+    }
+
+    if(!notice){
+      notice=document.createElement('section');
+      notice.id='inquiryModeCartNotice';
+      notice.className='panel';
+      notice.style.cssText='margin-bottom:16px;padding:18px;border:1px solid rgba(245,185,0,.38);background:linear-gradient(180deg,rgba(245,185,0,.09),rgba(18,22,20,.95));';
+      ws.parentNode?.insertBefore(notice,ws);
+    }
+    const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+    notice.hidden=false;
+    notice.innerHTML=
+      '<h2 style="margin:0 0 8px;color:#ffd659;font-size:17px">ثبت سفارش آنلاین موقتاً در حالت استعلامی است</h2>'+
+      '<p style="margin:0 0 14px;color:#cfd8d2;font-size:13px;line-height:1.9">فروشگاه در حال حاضر روی <strong>حالت استعلام قیمت و موجودی</strong> قرار دارد. برای اطلاع از قیمت روز و خرید، مستقیم با واحد فروش تماس بگیرید یا فرم استعلام را ارسال کنید.</p>'+
+      '<div style="display:flex;flex-wrap:wrap;gap:9px">'+
+        (phoneRaw?'<a class="btn submit" style="width:auto;padding:10px 18px" href="tel:'+esc(phoneRaw)+'">تماس مستقیم با فروش</a>':'')+
+        '<a class="btn secondary" href="'+esc(contactUrl.pathname+contactUrl.search)+'">ارسال فرم استعلام</a>'+
+        '<a class="btn secondary" href="products-v4.html">بازگشت به کاتالوگ محصولات</a>'+
+      '</div>';
+  }
+  window.addEventListener('azim:site-mode-changed',syncCartInquiryMode);
+  document.addEventListener('DOMContentLoaded',syncCartInquiryMode);
   </script>
   <script src="./supabase-config.js"></script>
+  <script src="./azim-site-mode.js?v=5" defer></script>
   <script src="./azim-live-content.js?v=4" defer></script>
   <script src="./azim-ai-widget.js?v=5" defer></script>
 </body>

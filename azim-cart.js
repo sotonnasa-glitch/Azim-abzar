@@ -238,13 +238,34 @@
     }
     state.syncing = true;
     try{
-      const url = SUPABASE_URL + '/rest/v1/products?select=id,code,name,img,price,variants,is_active,stock_quantity,stock_tracking_enabled,brand,category_name,cat,discount_type,discount_value,discount_is_active,discount_starts_at,discount_ends_at&limit=2000';
-      const r = await fetch(url,{
-        headers:{apikey:ANON_KEY,Authorization:'Bearer '+ANON_KEY},
-        cache:'no-store'
-      });
-      if(!r.ok) throw new Error('catalog '+r.status);
-      const rows = await r.json();
+      const fields = 'id,code,name,img,price,variants,is_active,stock_quantity,stock_tracking_enabled,brand,category_name,cat,discount_type,discount_value,discount_is_active,discount_starts_at,discount_ends_at';
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
+      const ids = [...new Set(state.items.map(x => String(x.product_id || '').trim()).filter(x => uuidRe.test(x)))];
+      const codes = [...new Set(state.items.map(x => String(x.code || '').trim().toUpperCase()).filter(x => /^[A-Z0-9_-]{1,32}$/.test(x)))];
+      const headers = {apikey:ANON_KEY,Authorization:'Bearer '+ANON_KEY};
+      const fetchChunk = async (filterKey, values) => {
+        const out = [];
+        for(let i = 0; i < values.length; i += 100){
+          const chunk = values.slice(i, i + 100);
+          const qs = new URLSearchParams({select:fields, [filterKey]:'in.('+chunk.join(',')+')', limit:'1000'});
+          const ctrl = typeof AbortController === 'function' ? new AbortController() : null;
+          const timer = ctrl ? setTimeout(()=>ctrl.abort(), 10000) : null;
+          try{
+            const r = await fetch(SUPABASE_URL + '/rest/v1/products?' + qs.toString(), {
+              headers, cache:'no-store', ...(ctrl ? {signal:ctrl.signal} : {})
+            });
+            if(!r.ok) throw new Error('catalog '+r.status);
+            const data = await r.json();
+            if(Array.isArray(data)) out.push(...data);
+          } finally { if(timer) clearTimeout(timer); }
+        }
+        return out;
+      };
+      const [byIdRows, byCodeRows] = await Promise.all([
+        ids.length ? fetchChunk('id', ids) : Promise.resolve([]),
+        codes.length ? fetchChunk('code', codes) : Promise.resolve([])
+      ]);
+      const rows = [...byIdRows, ...byCodeRows];
       const map = new Map(rows.map(x=>[String(x.id),x]));
       const byCode = new Map(rows.map(x=>[String(x.code || '').trim().toUpperCase(),x]).filter(([k])=>k));
       for(const item of state.items){

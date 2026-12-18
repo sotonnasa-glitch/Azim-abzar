@@ -58,11 +58,14 @@
 
     if(!tx && !code){ fail('شناسه پرداخت در آدرس برگشت پیدا نشد.'); return; }
 
+    const ctrl=typeof AbortController==='function'?new AbortController():null;
+    const timer=ctrl?setTimeout(()=>ctrl.abort(),20000):null;
     try{
       const r=await fetch((window.AZIM_SUPABASE_URL||'')+'/functions/v1/azim-payment-gateway',{
         method:'POST',
         headers:{apikey:window.AZIM_SUPABASE_ANON_KEY,Authorization:'Bearer '+window.AZIM_SUPABASE_ANON_KEY,'Content-Type':'application/json'},
-        body:JSON.stringify({action:'verify',order_code:code,transaction_id:tx,callback_params:callbackParams})
+        body:JSON.stringify({action:'verify',order_code:code,transaction_id:tx,callback_params:callbackParams}),
+        ...(ctrl?{signal:ctrl.signal}:{})
       });
       const data=await r.json().catch(()=>({}));
 

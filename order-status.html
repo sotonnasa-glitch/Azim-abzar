@@ -1139,18 +1139,30 @@
       box.scrollIntoView({behavior:'smooth',block:'nearest'});
     }
 
+    function normDigits(v){
+      return String(v||'').replace(/[۰-۹]/g,d=>String('۰۱۲۳۴۵۶۷۸۹'.indexOf(d))).replace(/[٠-٩]/g,d=>String('٠١٢٣٤٥٦٧٨٩'.indexOf(d))).trim();
+    }
+    async function fetchWithTimeout(url,options={},ms=12000){
+      const ctrl=typeof AbortController==='function'?new AbortController():null;
+      const timer=ctrl?setTimeout(()=>ctrl.abort(),ms):null;
+      try{return await fetch(url,ctrl?{...options,signal:ctrl.signal}:options);}
+      finally{if(timer)clearTimeout(timer);}
+    }
     async function submitPaymentRetry(mobile){
       try{
         setMessage('در حال اتصال دوباره به درگاه…','loading');
-        const resp=await fetch((window.AZIM_SUPABASE_URL||'')+'/functions/v1/azim-payment-gateway',{
+        const resp=await fetchWithTimeout((window.AZIM_SUPABASE_URL||'')+'/functions/v1/azim-payment-gateway',{
           method:'POST',
           headers:{apikey:window.AZIM_SUPABASE_ANON_KEY,Authorization:'Bearer '+window.AZIM_SUPABASE_ANON_KEY,'Content-Type':'application/json'},
-          body:JSON.stringify({action:'start',order_code:currentCode,mobile})
+          body:JSON.stringify({action:'start',order_code:normDigits(currentCode),mobile:normDigits(mobile)})
         });
         const body=await resp.json().catch(()=>({}));
         if(!resp.ok||!body?.ok) throw new Error(body?.error||'شروع دوباره پرداخت ناموفق بود.');
+        let safeUrl='';
+        try{const u=new URL(String(body.redirect_url||''));if(u.protocol==='https:')safeUrl=u.href;}catch(_){}
+        if(!safeUrl) throw new Error('آدرس درگاه پرداخت معتبر نیست.');
         try{localStorage.setItem('azim_pending_payment',JSON.stringify({order_code:currentCode,transaction_id:body.transaction_id,status:'pending'}));}catch(_){}
-        window.location.href=body.redirect_url;
+        window.location.href=safeUrl;
       }catch(err){
         setMessage(err?.message||'شروع دوباره پرداخت ناموفق بود.','error');
       }
@@ -1176,7 +1188,7 @@
     }
     async function callRpc(name,payload){
       try{
-        const r=await fetch((window.AZIM_SUPABASE_URL||'')+'/rest/v1/rpc/'+name,{method:'POST',headers:{apikey:window.AZIM_SUPABASE_ANON_KEY,Authorization:'Bearer '+window.AZIM_SUPABASE_ANON_KEY,'Content-Type':'application/json'},body:JSON.stringify(payload)});
+        const r=await fetchWithTimeout((window.AZIM_SUPABASE_URL||'')+'/rest/v1/rpc/'+name,{method:'POST',headers:{apikey:window.AZIM_SUPABASE_ANON_KEY,Authorization:'Bearer '+window.AZIM_SUPABASE_ANON_KEY,'Content-Type':'application/json'},body:JSON.stringify(payload)});
         let body=null;
         try{ body=await r.json(); }catch(_){}
         if(!r.ok)throw new Error(body?.message||body?.hint||'درخواست ناموفق بود.');
@@ -1186,15 +1198,15 @@
       }
     }
     async function submitCancel(mobile,reason){
-      try{setMessage('در حال ثبت درخواست لغو…','loading');const body=await callRpc('azim_request_order_cancel',{p_order_code:currentCode,p_mobile:mobile,p_reason:reason});if(!body?.ok)throw new Error(body?.message||'ثبت درخواست لغو ناموفق بود.');closeActionBox();await lookup(true);setMessage(body.message||'درخواست لغو ثبت شد.','success');}catch(err){setMessage(err?.message||'ثبت درخواست لغو ناموفق بود.','error');}
+      try{setMessage('در حال ثبت درخواست لغو…','loading');const body=await callRpc('azim_request_order_cancel',{p_order_code:normDigits(currentCode),p_mobile:normDigits(mobile),p_reason:reason});if(!body?.ok)throw new Error(body?.message||'ثبت درخواست لغو ناموفق بود.');closeActionBox();await lookup(true);setMessage(body.message||'درخواست لغو ثبت شد.','success');}catch(err){setMessage(err?.message||'ثبت درخواست لغو ناموفق بود.','error');}
     }
     async function submitReturn(item,mobile,quantity,reason,details){
-      try{setMessage('در حال ثبت درخواست مرجوعی…','loading');const body=await callRpc('azim_request_order_return',{p_order_code:currentCode,p_mobile:mobile,p_order_item_id:item.id,p_quantity:quantity,p_reason:reason,p_details:details||null});if(!body?.ok)throw new Error(body?.message||'ثبت درخواست مرجوعی ناموفق بود.');closeActionBox();await lookup(true);setMessage(body.message||'درخواست مرجوعی ثبت شد.','success');}catch(err){setMessage(err?.message||'ثبت درخواست مرجوعی ناموفق بود.','error');}
+      try{setMessage('در حال ثبت درخواست مرجوعی…','loading');const body=await callRpc('azim_request_order_return',{p_order_code:normDigits(currentCode),p_mobile:normDigits(mobile),p_order_item_id:item.id,p_quantity:quantity,p_reason:reason,p_details:details||null});if(!body?.ok)throw new Error(body?.message||'ثبت درخواست مرجوعی ناموفق بود.');closeActionBox();await lookup(true);setMessage(body.message||'درخواست مرجوعی ثبت شد.','success');}catch(err){setMessage(err?.message||'ثبت درخواست مرجوعی ناموفق بود.','error');}
     }
 
     async function lookup(isRefresh = false){
-      const code = normalizeCode($('orderCode').value);
-      const mobile = String($('orderMobile').value || '').trim();
+      const code = normalizeCode(normDigits($('orderCode').value));
+      const mobile = normDigits($('orderMobile').value);
       if(!code){
         setMessage('لطفاً کد سفارش خود را وارد کنید.', 'error');
         $('result').hidden = true;
@@ -1215,7 +1227,7 @@
 
       try {
         const url = (window.AZIM_SUPABASE_URL || '') + '/rest/v1/rpc/azim_order_status';
-        const r = await fetch(url, {
+        const r = await fetchWithTimeout(url, {
           method: 'POST',
           headers: {
             apikey: window.AZIM_SUPABASE_ANON_KEY,
@@ -1224,7 +1236,7 @@
           },
           body: JSON.stringify({ p_order_code: code, p_mobile: mobile })
         });
-        const body = await r.json();
+        const body = await r.json().catch(() => ({}));
         if(!r.ok) throw new Error(body?.message || body?.hint || 'خطا در ارتباط با سرور.');
 
         if(!body?.found){

@@ -241,6 +241,7 @@
     @media(prefers-reduced-motion:reduce){
       *,*:before,*:after{animation-duration:.001ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.001ms!important}
     }
+  </style>
   <style id="az-wishlist-page-animation">
     /* Premium motion language for the wishlist page */
     .nav a[href="wishlist.html"]{
@@ -323,7 +324,6 @@
       .card .photo img{animation:none!important;transition:none!important}
       .card{opacity:1!important;transform:none!important}
     }
-  </style>
   </style>
 </head>
 <body>
@@ -443,14 +443,28 @@
     document.querySelectorAll('[data-wishlist-total]').forEach(el=>el.textContent=fmt(n));
     document.getElementById('clearAllBtn').hidden=n<1;
   }
-  function imageUrl(raw,code){
+  function safeImgUrl(raw){
     const v=String(raw||'').trim();
+    if(!v)return '';
+    if(/^https?:\/\//i.test(v))return v;
+    if((v.startsWith('./')||v.startsWith('/'))&&!v.startsWith('//'))return v;
+    return '';
+  }
+  function imageUrl(raw,code){
+    const v=safeImgUrl(raw);
     return v||('./catalog_site_mapping_908/images/'+encodeURIComponent(code)+'.jpg');
   }
   function imageFallback(img,code){
     if(img.dataset.fallback==='1'){img.onerror=null;img.src='./catalog_site_mapping_908/images/placeholder.svg';return}
     img.dataset.fallback='1';img.src='./catalog_site_mapping_908/images/'+encodeURIComponent(code)+'.jpg';
     img.onerror=()=>{img.onerror=null;img.src='./catalog_site_mapping_908/images/placeholder.svg'}
+  }
+  window.imageFallback=imageFallback;
+  async function fetchWithTimeout(url,options={},ms=10000){
+    const ctrl=typeof AbortController==='function'?new AbortController():null;
+    const timer=ctrl?setTimeout(()=>ctrl.abort(),ms):null;
+    try{return await fetch(url,ctrl?{...options,signal:ctrl.signal}:options)}
+    finally{if(timer)clearTimeout(timer)}
   }
   function variants(item){
     const result=[],byLabel=new Map();
@@ -482,6 +496,13 @@
     if(!item)return;
     const card=document.querySelector('[data-card-id="'+CSS.escape(String(id))+'"]');
     const picked=getSelected(card,item);
+    if(window.AZIM_SITE_MODE?.isInquiry?.()){
+      window.AZIM_SITE_MODE.openInquiryModal({
+        product_id:item.id,code:item.code,name:item.name,img:imageUrl(item.img,item.code),
+        variant_label:picked.label,price:picked.price>0?picked.price:0
+      });
+      return;
+    }
     if(!(picked.price>0)){showToast('قیمت این محصول برای افزودن به سبد مشخص نیست.');return}
     const ok=window.AZIM_CART?.add({
       product_id:item.id,code:item.code,name:item.name,img:imageUrl(item.img,item.code),
@@ -507,7 +528,7 @@
       ?'<div class="variant"><label>انتخاب سایز / مدل</label><select data-variant>'+vs.map((v,i)=>'<option value="'+i+'">'+esc(v.label)+' — '+(v.price>0?fmt(v.price)+' تومان':'قیمت ثبت نشده')+'</option>').join('')+'</select></div>'
       :'';
     return '<article class="card" data-card-id="'+esc(item.id)+'" style="animation-delay:'+Math.min(180,vs.length*18)+'ms">'+
-      '<a class="photo" href="products-v4.html?q='+encodeURIComponent(code)+'" aria-label="مشاهده '+esc(item.name)+'"><img src="'+esc(imageUrl(item.img,code))+'" alt="'+esc(item.name)+'" loading="lazy" onerror="imageFallback(this,\''+esc(code)+'\')"></a>'+
+      '<a class="photo" href="products-v4.html?q='+encodeURIComponent(code)+'" aria-label="مشاهده '+esc(item.name)+'"><img src="'+esc(imageUrl(item.img,code))+'" alt="'+esc(item.name)+'" loading="lazy" decoding="async" onerror="imageFallback(this,\''+esc(code)+'\')"></a>'+
       '<div class="meta"><span class="code">'+esc(code)+'</span><span class="saved-dot"><i></i>ذخیره‌شده</span></div>'+
       '<div class="name">'+esc(item.name)+'</div>'+
       '<div class="price" data-selected-price>'+(firstPrice>0?fmt(firstPrice)+' <small>تومان</small>':'قیمت ثبت نشده')+'</div>'+
@@ -528,14 +549,14 @@
     const headers={apikey:apiKey,Authorization:'Bearer '+apiKey};
     const rows=[];
     if(ids.length){
-      const p=new URLSearchParams({select:fields,id:'in.('+ids.join(',')+')',limit:'2000'});
-      const r=await fetch(base+'/rest/v1/products?'+p.toString(),{headers,cache:'no-store'});
+      const p=new URLSearchParams({select:fields,id:'in.('+ids.join(',')+')',limit:'1000'});
+      const r=await fetchWithTimeout(base+'/rest/v1/products?'+p.toString(),{headers,cache:'no-store'});
       if(!r.ok)throw new Error('catalog '+r.status);
       const a=await r.json();if(Array.isArray(a))rows.push(...a)
     }
     if(codes.length){
-      const p=new URLSearchParams({select:fields,code:'in.('+codes.map(x=>x.toUpperCase()).join(',')+')',limit:'2000'});
-      const r=await fetch(base+'/rest/v1/products?'+p.toString(),{headers,cache:'no-store'});
+      const p=new URLSearchParams({select:fields,code:'in.('+codes.map(x=>x.toUpperCase()).join(',')+')',limit:'1000'});
+      const r=await fetchWithTimeout(base+'/rest/v1/products?'+p.toString(),{headers,cache:'no-store'});
       if(!r.ok)throw new Error('catalog '+r.status);
       const a=await r.json();if(Array.isArray(a))rows.push(...a)
     }
@@ -549,9 +570,9 @@
     status.classList.add('status-live');status.textContent='در حال آماده‌سازی انتخاب‌های شما…';
     try{
       const [catalogRes,priceRes,variantRes]=await Promise.all([
-        fetch('./catalog_site_mapping_908/products.json',{cache:'no-store'}),
-        fetch('./catalog_site_mapping_908/prices.json',{cache:'no-store'}),
-        fetch('./catalog_site_mapping_908/price-size-data.json',{cache:'no-store'})
+        fetchWithTimeout('./catalog_site_mapping_908/products.json',{cache:'no-store'}),
+        fetchWithTimeout('./catalog_site_mapping_908/prices.json',{cache:'no-store'}),
+        fetchWithTimeout('./catalog_site_mapping_908/price-size-data.json',{cache:'no-store'})
       ]);
       if(!catalogRes.ok||!priceRes.ok||!variantRes.ok)throw new Error('wishlist static catalog unavailable');
       const catalog=await catalogRes.json(),prices=await priceRes.json(),variantsMap=await variantRes.json();
@@ -592,6 +613,7 @@
       const price=card.querySelector('[data-selected-price]');
       if(price)price.innerHTML=picked.price>0?fmt(picked.price)+' <small>تومان</small>':'قیمت این سایز ثبت نشده';
     }));
+    window.AZIM_SITE_MODE?.apply?.();
   }
   document.getElementById('clearAllBtn').addEventListener('click',()=>{
     if(!getWishlist().size)return;
@@ -600,8 +622,10 @@
   });
   window.addEventListener('storage',e=>{if(e.key===WKEY){updateCount();load()}});
   window.addEventListener('pageshow',updateCount);
+  window.addEventListener('azim:site-mode-changed',()=>window.AZIM_SITE_MODE?.apply?.());
   load().catch(()=>{});
 })();
 </script>
+<script src="./azim-site-mode.js?v=5" defer></script>
 </body>
 </html>

@@ -89,6 +89,14 @@
       -webkit-backdrop-filter: blur(18px);
       border-bottom: 1px solid var(--line);
     }
+    @media (max-width: 960px) {
+      body::before { animation: none !important; }
+      .header, .card, .az-card {
+        backdrop-filter: none !important;
+        -webkit-backdrop-filter: none !important;
+      }
+      .header { background: rgba(7, 9, 8, 0.98); }
+    }
 
     .head-inner {
       height: 74px;
@@ -1405,7 +1413,7 @@
                         <h3 class="channel-title">تلفن‌های تماس مستقیم</h3>
                         <span class="channel-pill">خطوط کارگاه و فروشگاه</span>
                       </div>
-                      <span class="channel-value" dir="ltr" style="text-align:right">۰۲۱-۵۵۳۶۸۲۴۰ | ۰۹۱۲-۳۴۵۶۷۸۹</span>
+                      <span class="channel-value" dir="ltr" style="text-align:right">۰۲۱-۵۵۳۶۸۲۴۰ | ۰۹۱۲-۲۳۹۴۵۹۷</span>
                       <span class="channel-sub">پاسخگویی به سوالات فنی، راهنمایی خرید و استعلام قیمت روز</span>
                     </div>
                   </div>
@@ -1535,11 +1543,12 @@
                   </div>
                 </div>
 
+                <div class="input-field">
+                  <label for="frm-email">ایمیل (اختیاری)</label>
+                  <input type="email" id="frm-email" autocomplete="email" placeholder="you@example.com" dir="ltr">
+                </div>
+
                 <div class="form-row">
-                  <div class="input-field">
-                    <label for="frm-email">ایمیل (اختیاری)</label>
-                    <input type="email" id="frm-email" autocomplete="email" placeholder="you@example.com" dir="ltr">
-                  </div>
                   <div class="input-field">
                     <label for="frm-subject">دسته‌بندی درخواست مشاوره</label>
                     <select id="frm-subject">
@@ -1738,7 +1747,7 @@
             <div class="store-address-meta">
               <span>تلفن تماس ثابت: ۰۲۱-۵۵۳۶۸۲۴۰</span>
               <span class="sep">•</span>
-              <span>تلفن همراه و کارگاه: ۰۹۱۲-۳۴۵۶۷۸۹</span>
+              <span>تلفن همراه و کارگاه: ۰۹۱۲-۲۳۹۴۵۹۷</span>
               <span class="sep">•</span>
               <span>ساعات کاری: شنبه تا چهارشنبه ۹:۰۰ الی ۱۸:۰۰ | پنجشنبه تا ۱۴:۰۰</span>
             </div>
@@ -1919,9 +1928,14 @@
         e.stopPropagation();
       }
       const ref = document.referrer;
-      if (ref && ref.indexOf(window.location.host) !== -1 && ref.indexOf('contact.html') === -1) {
-        window.location.href = ref;
-        return false;
+      if (ref) {
+        try {
+          const refUrl = new URL(ref);
+          if (refUrl.host === window.location.host && !refUrl.pathname.endsWith('/contact.html')) {
+            window.location.href = refUrl.href;
+            return false;
+          }
+        } catch (_) {}
       }
       if (window.history && window.history.length > 1) {
         const cur = window.location.href;
@@ -1939,16 +1953,25 @@
 
     // Copy Text to Clipboard with visual feedback toast
     function copyValue(text, msg) {
+      const fallbackCopy = () => {
+        try {
+          const input = document.createElement('textarea');
+          input.value = text;
+          input.style.position = 'fixed';
+          input.style.opacity = '0';
+          document.body.appendChild(input);
+          input.select();
+          document.execCommand('copy');
+          document.body.removeChild(input);
+          triggerToast(msg);
+        } catch (_) {
+          triggerToast('کپی انجام نشد');
+        }
+      };
       if (navigator.clipboard && window.isSecureContext) {
-        navigator.clipboard.writeText(text).then(() => triggerToast(msg));
+        navigator.clipboard.writeText(text).then(() => triggerToast(msg)).catch(fallbackCopy);
       } else {
-        const input = document.createElement('textarea');
-        input.value = text;
-        document.body.appendChild(input);
-        input.select();
-        document.execCommand('copy');
-        document.body.removeChild(input);
-        triggerToast(msg);
+        fallbackCopy();
       }
     }
 
@@ -2027,7 +2050,8 @@
           const params = new URLSearchParams(window.location.search);
           const code = (params.get('code') || '').trim().toUpperCase();
           const directProductId = (params.get('product_id') || '').trim();
-          if (directProductId) productId = directProductId;
+          const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(directProductId);
+          if (isUuid) productId = directProductId;
           else if (code) {
             const productResult = await client.from('products').select('id').eq('code', code).maybeSingle();
             if (productResult.error) throw productResult.error;
@@ -2058,10 +2082,13 @@
 
       const alert = document.getElementById('formAlert');
       if (saved) {
+        if (form && typeof form.reset === 'function') form.reset();
         if (alert) {
           alert.textContent = 'درخواست مشاوره شما با موفقیت ثبت شد. کارشناسان فنی عظیم ابزار با شما تماس می‌گیرند.';
           alert.style.display = 'block';
           alert.style.background = '';
+          alert.style.borderColor = '';
+          alert.style.color = '';
         }
         triggerToast('درخواست شما با موفقیت در سیستم ثبت شد');
       } else {
@@ -2107,6 +2134,7 @@
 })();
 </script>
 <script src="./azim-cart.js?v=14"></script>
+<script src="./azim-site-mode.js?v=5" defer></script>
 <script src="./azim-live-content.js?v=4" defer></script>
 <script src="./azim-ai-widget.js?v=5" defer></script>
 </body>

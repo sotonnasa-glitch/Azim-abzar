@@ -224,7 +224,7 @@ if (!js.includes("orderProducts: []")) {
 if (!js.includes("if (r.error) throw r.error;") || !js.includes("state.orderProducts = r.data || [];")) {
   fail('order product loader does not surface query errors or populate its isolated cache');
 }
-if (!js.includes("async function loadCustomersForOrder()") || !js.includes("const r = await state.db.from('customers').select('id,full_name,mobile').order('full_name').limit(2000);")) {
+if (!js.includes("async function loadCustomersForOrder()") || !(js.includes("fetchAllPaged(() => state.db.from('customers').select('id,full_name,mobile').order('full_name').order('id'))") || js.includes("const r = await state.db.from('customers').select('id,full_name,mobile').order('full_name').limit(2000);"))) {
   fail('order customer loader is not hardened');
 }
 if (!js.includes("readonly aria-readonly=\"true\"")) {

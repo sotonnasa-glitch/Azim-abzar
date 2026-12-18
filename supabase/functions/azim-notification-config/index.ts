@@ -353,14 +353,14 @@ Deno.serve(async(req: Request) => {
       const smsKeyInput = clean(body?.sms_api_key,500);
       const emailKeyInput = clean(body?.email_api_key,500);
 
-      if (smsKeyInput) await setSecret("azim_sms_api_key",smsKeyInput);
-      if (emailKeyInput) await setSecret("azim_resend_api_key",emailKeyInput);
-
       const smsKey = smsKeyInput || smsKeyBefore;
       const emailKey = emailKeyInput || emailKeyBefore;
 
       if (next.sms_enabled && !smsKey) throw new Error("SMS_API_KEY_REQUIRED");
       if (next.email_enabled && (!emailKey || !next.email_from)) throw new Error("EMAIL_CONFIGURATION_REQUIRED");
+
+      if (smsKeyInput) await setSecret("azim_sms_api_key",smsKeyInput);
+      if (emailKeyInput) await setSecret("azim_resend_api_key",emailKeyInput);
 
       const q = await rest("/rest/v1/notification_settings?id=eq.true",{
         method:"PATCH",
